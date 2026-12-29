@@ -57,18 +57,21 @@ Se a publicação das funções der erro de permissão, dê à conta de serviço
 
 ## Como funciona
 
-- A função `coletar_vagas` roda às 6h00, 6h30, 7h00 e 7h30 (horário de Brasília). Cada rodada faz 5 das 20 buscas e grava em `vagas` as que têm nota 10 ou mais.
-- A função `limpar_vagas_antigas` apaga, todo domingo, vagas publicadas há mais de 30 dias.
-- O andamento (etapa e anotações de cada vaga) fica em `usuarios/{id do usuário}`.
-- Para mudar cargos, cidade ou palavras-chave, edite as listas no topo de `functions/main.py` e rode `firebase deploy --only functions`.
+- `coletar_vagas`: às 6h00, 6h30, 7h00 e 7h30 (horário de Brasília) faz as buscas do perfil e grava em `vagas` as que têm nota 10 ou mais.
+- `analisar_vaga`: a cada vaga nova, a IA (Gemini no Vertex AI do próprio projeto, sem chave de API) analisa o anúncio: modalidade real, resumo, pontos fortes, o que falta e dicas. Se a nota passar do mínimo do perfil, manda aviso para os aparelhos cadastrados.
+- `analisar_pendentes`: de hora em hora (8h às 22h), analisa até 25 vagas que ficaram sem análise.
+- `gerar_material`: chamada pelo app para escrever currículo sob medida, carta de apresentação ou preparação para entrevista. O texto fica salvo em `usuarios/{id}/materiais`.
+- `lembrar_followup`: todo dia às 9h07 avisa das candidaturas paradas há 7 dias ou mais.
+- `limpar_vagas_antigas`: todo domingo apaga vagas publicadas há mais de 30 dias.
+- O perfil de busca (cargos, cidade, palavras-chave, nota para aviso e o currículo usado pela IA) fica em `config/perfil` e é editado na aba **Perfil** do app.
+- O andamento (etapa, datas, anotações, cursos concluídos) fica em `usuarios/{id}`.
+- O app é instalável no celular (`manifest.webmanifest` e `sw.js`) e recebe avisos pelo Firebase Cloud Messaging.
 
-Para rodar uma coleta na hora, sem esperar o horário: Google Cloud Console > Cloud Scheduler > `firebase-schedule-coletar_vagas…` > **Forçar execução**. Os registros ficam em Console do Firebase > Functions > Registros.
+Para rodar uma coleta na hora: Google Cloud Console > Cloud Scheduler > `firebase-schedule-coletar_vagas…` > **Forçar execução**. Os registros ficam em Console do Firebase > Functions > Registros.
+
+Para trocar o modelo de IA, mude a lista `MODELOS` em `functions/main.py` (ou o campo `modelo` em `config/perfil`).
 
 ## Atenção
 
 - LinkedIn e Glassdoor costumam bloquear acessos de servidores na nuvem. Se os registros mostrarem erro 403 ou 429 nesses sites, o Indeed continua funcionando; para os outros, só com um serviço de proxy (parâmetro `proxies` em `buscar()`).
 - Os sites de vagas proíbem coleta automática nos termos de uso. Para uso pessoal o risco é baixo; abrir o app para o público é outra conversa.
-
-## Próximo passo: dicas com IA
-
-Hoje as dicas saem de regras no próprio `index.html`. Para dicas escritas por IA, crie em `functions/main.py` uma função disparada quando uma vaga nova entra em `vagas` (`firestore_fn.on_document_created`). Ela manda o currículo e o anúncio para a API escolhida (Claude, GPT ou Gemini) e grava a resposta num campo `dicas` da vaga. Guarde a chave da API com `firebase functions:secrets:set`, nunca no código.

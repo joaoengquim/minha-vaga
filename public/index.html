@@ -5,8 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Minha Vaga</title>
 <link rel="icon" href="icone.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Minha Vaga">
 <meta name="theme-color" content="#26292E">
-<meta name="claude:search" content="Minha Vaga é um painel pessoal de busca de emprego: lista vagas com uma nota de compatibilidade com o currículo, filtros por área e modalidade, ficha de cada vaga com dicas de candidatura e um quadro para acompanhar as candidaturas, além de sugestões de cursos gratuitos. Abre com uma frase motivacional do dia, que pode ser um versículo bíblico, repetida no topo do painel. Visual em grafite, marfim, dourado e verde-oliva, com a logo da lupa com check. Parecido com um rastreador de candidaturas ou um quadro kanban de vagas.">
+<meta name="claude:search" content="Minha Vaga é um painel pessoal de busca de emprego: lista vagas com uma nota de compatibilidade com o currículo, filtros por área e modalidade, ficha de cada vaga com dicas de candidatura e um quadro para acompanhar as candidaturas, além de sugestões de cursos gratuitos. Tem frase do dia, análise das vagas por IA, currículo e carta sob medida, lembretes e estatísticas., que pode ser um versículo bíblico, repetida no topo do painel. Visual em grafite, marfim, dourado e verde-oliva, com a logo da lupa com check. Parecido com um rastreador de candidaturas ou um quadro kanban de vagas.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -158,11 +162,46 @@ select{min-height:44px;border:1.5px solid var(--line);border-radius:12px;backgro
 .k .mv button{border:1.5px solid var(--line);background:#fff;border-radius:10px;min-width:44px;min-height:38px;font-weight:700}
 .k .sc{font:700 14px Sora,sans-serif;color:var(--gold-d)}
 .col .hint{font-size:14px;opacity:.75;padding:4px}
+.follow{background:#F1E6D2;border-radius:18px;padding:16px 18px;margin-bottom:16px}
+.follow h2{font-size:18px;font-weight:600;margin-bottom:4px}
+.follow p{margin:0 0 10px;font-size:15px;color:#6E5326}
+.follow .fl{display:flex;flex-wrap:wrap;gap:8px}
+.follow .fl button{border:0;background:#fff;border-radius:12px;min-height:44px;padding:6px 12px;text-align:left;font-size:14px}
+.follow .fl b{display:block}
+.k .ago{font-size:12px;color:var(--muted);margin-top:4px}
+.busca{margin-top:26px}
+.busca h2{font-size:22px;font-weight:600;margin-bottom:12px}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.kpi{background:#fff;border:1px solid var(--line);border-radius:16px;padding:14px 16px}
+.kpi b{display:block;font:600 30px Sora,sans-serif}
+.kpi.hi{background:var(--ink);color:var(--ivory);border:0}.kpi.hi b{color:var(--gold)}
+.kpi span{font-size:13px;color:var(--muted)}.kpi.hi span{color:var(--sand)}
+.charts{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:14px}
+.chart{background:#fff;border:1px solid var(--line);border-radius:16px;padding:16px 18px}
+.chart h3{font-size:16px;font-weight:600;margin-bottom:12px}
+.weeks{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px;align-items:end;height:130px}
+.weeks div{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;font-size:12px;color:var(--muted);gap:4px}
+.weeks i{display:block;width:100%;max-width:34px;background:var(--olive);border-radius:6px 6px 0 0;min-height:2px}
+.weeks b{color:var(--ink);font-size:13px}
+.hbars{display:grid;gap:8px}
+.hb{display:grid;grid-template-columns:8.5em minmax(0,1fr) 2em;gap:8px;align-items:center;font-size:14px}
+.hb .tr{background:var(--ivory);border-radius:99px;height:12px}.hb i{display:block;height:12px;border-radius:99px;background:var(--gold)}
+.hb b{text-align:right}
+@media(max-width:820px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.charts{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:900px){.board{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:520px){.board{grid-template-columns:minmax(0,1fr)}}
 </style>
   <section class="view" id="v-candidaturas" aria-labelledby="t-candidaturas" hidden>
+    <div id="follow"></div>
     <div class="board" id="board"></div>
+    <section class="busca" aria-labelledby="stTitle">
+      <h2 id="stTitle">Como está a busca</h2>
+      <div class="kpis" id="kpis"></div>
+      <div class="charts">
+        <div class="chart"><h3>Candidaturas por semana</h3><div class="weeks" id="weeks"></div></div>
+        <div class="chart"><h3>Candidaturas por área</h3><div class="hbars" id="byArea"></div></div>
+      </div>
+    </section>
   </section>
 
 <style>
@@ -212,6 +251,17 @@ select{min-height:44px;border:1.5px solid var(--line);border-radius:12px;backgro
 .panel.dark .kw span{background:rgba(231,228,216,.14);color:var(--ivory)}
 .panel.dark .kw span b{color:var(--gold)}
 .note{font-size:13px;color:var(--muted);margin-top:14px}
+.pform{display:grid;gap:8px}
+.pform label{font-size:14px;font-weight:700}
+.pform input[type=text],.pform input[type=number],.pform textarea{width:100%;border-radius:12px;border:1.5px solid rgba(231,228,216,.25);background:rgba(231,228,216,.08);color:var(--ivory);padding:10px 12px;font-size:16px;min-height:46px}
+.pform textarea{min-height:150px;font:15px/1.5 Manrope,sans-serif}
+.pform .chk{color:var(--ivory)}
+.pform .hint{font-size:13px;color:var(--sand);margin:-4px 0 4px}
+.panel.wide{grid-column:1/-1}
+.panel textarea#pCurriculo{min-height:320px;font:15px/1.55 Manrope,sans-serif}
+.pmsg{font-size:14px;color:var(--gold-d);min-height:1.4em;margin:8px 0 0}
+.panel.dark .pmsg{color:var(--gold)}
+.acts2{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
 .panel.dark .note{color:var(--sand)}
 @media(max-width:820px){.prof{grid-template-columns:minmax(0,1fr)}}
 </style>
@@ -227,12 +277,34 @@ select{min-height:44px;border:1.5px solid var(--line);border-radius:12px;backgro
           <li>Bacharel em Administração (UNIFIPMoc, 2021) e técnica em Administração (Senac-MG)</li>
         </ul>
       </div>
-      <div class="panel dark">
+      <form class="panel dark pform" id="pForm">
         <h2>O que o Minha Vaga procura</h2>
-        <p>Cargos: assistente e analista administrativo, departamento pessoal, financeiro, contas a pagar, RH e administrador.</p>
-        <p>Onde: Montes Claros/MG e vagas remotas no Brasil, publicadas nos últimos 7 dias.</p>
-        <div class="kw" id="kw"></div>
-        <p class="note">O número ao lado de cada palavra é o peso dela na nota. Na versão com Firebase, estas listas ficam no arquivo da função de coleta.</p>
+        <label for="pCargos">Cargos (um por linha)</label>
+        <textarea id="pCargos" rows="6"></textarea>
+        <label for="pCidade">Cidade</label>
+        <input id="pCidade" type="text" placeholder="Montes Claros, MG">
+        <label class="chk"><input id="pRemoto" type="checkbox"> Incluir vagas remotas no Brasil</label>
+        <label for="pPalavras">Palavras-chave e peso na nota</label>
+        <p class="hint">Uma por linha, no formato palavra: peso. Ex.: folha de pagamento: 10</p>
+        <textarea id="pPalavras" rows="8"></textarea>
+        <label for="pAviso">Avisar no celular quando a nota for pelo menos</label>
+        <input id="pAviso" type="number" min="0" max="200" step="1">
+        <div class="acts2"><button class="btn gold" type="submit">Salvar perfil</button></div>
+        <p class="pmsg" id="pMsg" role="status"></p>
+      </form>
+      <div class="panel">
+        <h2>Avisos e app no celular</h2>
+        <p>Receba um aviso quando surgir uma vaga com nota alta e um lembrete quando uma candidatura passar de 7 dias sem resposta.</p>
+        <div class="acts2"><button class="btn dark" type="button" id="pushBtn">Ativar avisos neste aparelho</button><button class="btn ghost" type="button" id="installBtn" hidden>Instalar o app</button></div>
+        <p class="pmsg" id="pushMsg" role="status"></p>
+        <p class="note">Para instalar: no Android, abra o menu do Chrome e toque em Instalar app. No iPhone, toque em Compartilhar e depois em Adicionar à Tela de Início; no iPhone os avisos só funcionam com o app instalado.</p>
+      </div>
+      <div class="panel wide">
+        <h2><label for="pCurriculo">Currículo usado pela IA</label></h2>
+        <p class="small">A IA usa este texto para analisar as vagas e escrever currículo, carta e preparação para entrevista. Mantenha-o atualizado e só com informações verdadeiras.</p>
+        <textarea id="pCurriculo" placeholder="Cole aqui o currículo completo em texto: resumo, experiências com datas, formação e habilidades."></textarea>
+        <div class="acts2"><button class="btn gold" type="button" id="cvSave">Salvar currículo</button></div>
+        <p class="pmsg" id="cvMsg" role="status"></p>
       </div>
     </div>
   </section>
@@ -266,7 +338,20 @@ textarea{width:100%;min-height:90px;border:1.5px solid var(--line);border-radius
 .desc{font-size:14px;color:#44453F;background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;max-height:220px;overflow:auto;white-space:pre-line}
 .small{font-size:13px;color:var(--muted)}
 .da{display:flex;gap:10px;flex-wrap:wrap}
+.da[hidden]{display:none}
+.ia{background:var(--ink);color:var(--ivory);border-radius:16px;padding:14px 16px}
+.ia h3{color:var(--gold)}
+.ia p{margin:0 0 8px;font-size:15px}
+.ia ul{margin:0;padding-left:18px;font-size:14px}
+.mats{display:flex;gap:8px;flex-wrap:wrap}
+.mats button{border:1.5px solid var(--line);background:#fff;border-radius:12px;min-height:44px;padding:0 14px;font-weight:700;font-size:14px}
+.mats button[aria-pressed=true]{background:var(--olive);color:var(--ivory);border-color:var(--olive)}
+.matout{margin-top:10px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;white-space:pre-wrap;font-size:14px;max-height:420px;overflow:auto}
+.matout:empty{display:none}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--ivory);padding:12px 16px;border-radius:14px;z-index:60;max-width:min(92vw,480px);box-shadow:0 10px 30px rgba(0,0,0,.25);font-size:15px}
+.toast[hidden]{display:none}
 </style>
+<div class="toast" id="toast" role="status" hidden></div>
 <div class="scrim" id="scrim"></div>
 <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="dTitle" aria-hidden="true">
   <div class="dh" id="dHead"></div>
@@ -341,7 +426,14 @@ const KEY = 'minhavaga-demo-v1';
 const COLS = [['int','Interessante'],['cand','Candidatada'],['ent','Entrevista'],['resp','Resposta']];
 const ST_ALL = [['nova','Nova'],...COLS,['desc','Descartada']];
 const AREAS = [['','Todas'],['dp','Departamento pessoal e RH'],['fin','Financeiro'],['adm','Administrativo'],['out','Outras']];
-const KW = {'departamento pessoal':10,'folha de pagamento':10,'contas a pagar':8,'admissão':6,'desligamento':6,'administrativo':6,'financeiro':5,'benefícios':5,'férias':5,'recursos humanos':5,'jornada':4,'contratos':4,'notas fiscais':4,'fornecedores':4,'compras':4,'excel':4,'relatórios':3,'planilhas':3,'ERP':3};
+// Perfil de busca padrão (o mesmo de functions/main.py). Editável na aba Perfil.
+const PERFIL_PADRAO = {
+  cargos: ['assistente administrativo','analista administrativo','assistente de departamento pessoal','analista de departamento pessoal','auxiliar de departamento pessoal','assistente financeiro','contas a pagar','assistente de RH','auxiliar administrativo','administrador'],
+  cidade: 'Montes Claros, MG', remoto: true, nota_aviso: 50,
+  palavras: {'departamento pessoal':10,'folha de pagamento':10,'folha':5,'admissão':6,'admissões':6,'desligamento':6,'rescisão':5,'benefícios':5,'férias':5,'ponto':3,'jornada':4,'afastamento':4,'esocial':4,'contas a pagar':8,'financeiro':5,'lançamento':4,'notas fiscais':4,'nota fiscal':4,'conciliação':3,'administrativo':6,'administração':5,'contratos':4,'documentos':3,'relatórios':3,'planilhas':3,'excel':4,'fornecedores':4,'compras':4,'atendimento':2,'erp':3,'sistema de gestão':3,'rh':4,'recursos humanos':5,'superior completo':3,'graduação em administração':5,'ensino superior':2},
+  curriculo: ''  // fica em config/perfil (aba Perfil), não no código
+};
+const MATS = [['curriculo','Currículo sob medida'],['carta','Carta de apresentação'],['entrevista','Preparar entrevista']];
 
 const CURSOS = [
   {a:'dp', t:'Departamento Pessoal completo', i:'Cursa', h:'25h38', c:'Certificado grátis', u:'https://cursa.app/pt/curso-gratuito/departamento-pessoal-completo-bgfc', w:'Folha, encargos, férias, rescisões e eSocial do começo ao fim, com exercícios.', re:'esocial|encargo'},
@@ -367,12 +459,15 @@ const INST = [['','Todas'],['Fundação Bradesco','Fundação Bradesco'],['FGV',
 const CGROUPS = [['dp','Departamento pessoal e RH'],['fin','Financeiro'],['adm','Administrativo'],['car','Carreira e negociação']];
 let inst = '';
 const SKILLS = [['eSocial','esocial'],['Excel','excel'],['Contratos','contrato'],['Conciliação bancária','conciliac'],['Fluxo de caixa','fluxo de caixa'],['Cobrança','cobranca'],['Licitações','licitac']];
-let JOBS = [], S = {st:{}, notes:{}}, view = 'vagas', area = '', openId = null, db = null, uid = null;
+let JOBS = [], S = {st:{}, notes:{}}, PERFIL = Object.assign({}, PERFIL_PADRAO), MAT = {}, view = 'vagas', area = '', openId = null, db = null, uid = null, fns = null, msgr = null, swReg = null;
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const brl = n => 'R$ ' + Math.round(n).toLocaleString('pt-BR');
+const hoje = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); };
+const diasDesde = s => { if (!s) return 0; const [y,m,d] = s.split('-').map(Number); return Math.floor((new Date() - new Date(y, m-1, d)) / 864e5); };
+function toast(t){ const el = $('toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => el.hidden = true, 5000); }
 
 /* ---------- leitura da vaga ---------- */
 const SMALL = new Set(['de','da','do','das','dos','e','em','para','com','a','o','na','no','ao']);
@@ -401,8 +496,14 @@ function enrich(j){
   if (/pcd/.test(t)) j.warn.push('Exclusiva para PCD');
   if (/temporari/.test(all)) j.warn.push('Temporária');
   if (/wa\.me|whatsapp/.test(d)) j.warn.push('Contato por WhatsApp');
-  if ((j.mod === 'Presencial' || j.mod === 'Híbrido') && !j.mc) j.warn.push('Fora de Montes Claros');
   j.city = String(j.local || '').replace(/, (Minas Gerais|Brazil)$/,'').replace('Trabalho remoto','Remoto');
+  if (j.ia) {
+    const m = {'Remoto':'Remoto','Híbrido':'Híbrido','Presencial':'Presencial'}[j.ia.modalidade];
+    j.mod = m || '?';
+    if (j.ia.cidade) { j.city = j.ia.cidade; j.mc = /montes claros/i.test(norm(j.ia.cidade)); }
+    if (j.ia.alerta && !j.warn.length) j.warn.push(j.ia.alerta.length > 60 ? j.ia.alerta.slice(0, 58) + '…' : j.ia.alerta);
+  }
+  if ((j.mod === 'Presencial' || j.mod === 'Híbrido') && !j.mc) j.warn.push('Fora de Montes Claros');
   j.sal = j.smax || j.smin || 0;
   return j;
 }
@@ -470,7 +571,7 @@ function renderList(){
 function renderBoard(){
   $('board').innerHTML = COLS.map(([k,l], i) => {
     const L = JOBS.filter(j => stOf(j.id) === k).sort((a,b) => b.nota - a.nota);
-    return `<div class="col c${i+1}"><h2>${l}<span>${L.length}</span></h2>${L.map(j => `<div class="k"><button class="open" data-open="${esc(j.id)}">${esc(j.cargo)}</button><div class="co">${esc(j.empresa)} · ${esc(j.city)}</div>
+    return `<div class="col c${i+1}"><h2>${l}<span>${L.length}</span></h2>${L.map(j => `<div class="k"><button class="open" data-open="${esc(j.id)}">${esc(j.cargo)}</button><div class="co">${esc(j.empresa)} · ${esc(j.city)}</div>${S.dt && S.dt[j.id] ? `<div class="ago">${k === 'int' ? 'Marcada' : 'Nesta etapa'} há ${diasDesde(S.dt[j.id])} dia${diasDesde(S.dt[j.id]) === 1 ? '' : 's'}</div>` : ''}
       <div class="mv"><button data-mv="${esc(j.id)}" data-d="-1" aria-label="Voltar etapa" ${i === 0 ? 'disabled' : ''}>‹</button><span class="sc">${j.nota} pts</span><button data-mv="${esc(j.id)}" data-d="1" aria-label="Avançar etapa" ${i === COLS.length-1 ? 'disabled' : ''}>›</button></div></div>`).join('')
       || `<p class="hint">${i === 0 ? 'Marque vagas como “Interessante” na ficha da vaga.' : 'Nada aqui ainda.'}</p>`}</div>`;
   }).join('');
@@ -488,20 +589,57 @@ function renderCursos(){
       <div class="ft"><label class="chk"><input type="checkbox" id="cur${i}" data-cur="${i}" ${done ? 'checked' : ''}> Concluído</label><a class="btn dark" href="${esc(c.u)}" target="_blank" rel="noopener">Ver curso</a></div></article>`;
   }).join('')}</div></div>`).join('');
 }
-function renderProfile(){ $('kw').innerHTML = Object.entries(KW).map(([k,v]) => `<span>${esc(k)} <b>${v}</b></span>`).join(''); }
+function renderProfile(){
+  $('pCargos').value = (PERFIL.cargos || []).join('\n');
+  $('pCidade').value = PERFIL.cidade || '';
+  $('pRemoto').checked = PERFIL.remoto !== false;
+  $('pPalavras').value = Object.entries(PERFIL.palavras || {}).map(([k,v]) => k + ': ' + v).join('\n');
+  $('pAviso').value = PERFIL.nota_aviso ?? 50;
+  $('pCurriculo').value = PERFIL.curriculo || '';
+}
+async function salvarPerfil(campos, msgEl){
+  Object.assign(PERFIL, campos);
+  if (LIVE && db) {
+    try { await db.doc('config/perfil').set(campos, {mergeFields: Object.keys(campos)}); $(msgEl).textContent = 'Salvo. A próxima coleta já usa estas informações.'; }
+    catch (e) { $(msgEl).textContent = 'Não foi possível salvar: ' + e.message; }
+  } else { S.perfil = PERFIL; save(); $(msgEl).textContent = 'Salvo neste navegador (demo).'; }
+}
+function renderFollow(){
+  const L = JOBS.filter(j => stOf(j.id) === 'cand' && S.dt && diasDesde(S.dt[j.id]) >= 7).sort((a,b) => diasDesde(S.dt[b.id]) - diasDesde(S.dt[a.id]));
+  $('follow').innerHTML = L.length ? `<div class="follow"><h2>Hora de dar retorno</h2><p>${L.length === 1 ? 'Esta candidatura está' : 'Estas candidaturas estão'} há 7 dias ou mais sem resposta. Uma mensagem educada para a empresa mostra interesse.</p>
+    <div class="fl">${L.map(j => `<button data-open="${esc(j.id)}"><b>${esc(j.cargo)}</b>${esc(j.empresa)} · há ${diasDesde(S.dt[j.id])} dias</button>`).join('')}</div></div>` : '';
+}
+function renderStats(){
+  const H = S.hist || {}, ids = Object.keys(H);
+  const cand = ids.filter(i => H[i].cand), ent = ids.filter(i => H[i].ent), resp = ids.filter(i => H[i].resp || H[i].ent);
+  const taxa = cand.length ? Math.round(resp.length / cand.length * 100) : 0;
+  $('kpis').innerHTML = [[cand.length,'candidaturas enviadas',1],[ent.length,'entrevistas',0],[resp.length,'com resposta',0],[cand.length ? taxa + '%' : '–','taxa de resposta',0]]
+    .map(([n,l,hi]) => `<div class="kpi${hi ? ' hi' : ''}"><b>${n}</b><span>${l}</span></div>`).join('');
+  const sem = [...Array(8)].map((_, i) => 7 - i), cont = sem.map(w => cand.filter(i => Math.floor(diasDesde(H[i].cand) / 7) === w).length), mx = Math.max(1, ...cont);
+  $('weeks').innerHTML = sem.map((w, i) => `<div><b>${cont[i] || ''}</b><i style="height:${cont[i] / mx * 100}%"></i>${w === 0 ? 'esta' : '-' + w}</div>`).join('');
+  const ar = AREAS.filter(a => a[0]).map(([k,l]) => [l, cand.filter(i => (JOBS.find(j => j.id === i) || {}).area === k).length]), mx2 = Math.max(1, ...ar.map(a => a[1]));
+  $('byArea').innerHTML = cand.length ? ar.map(([l,n]) => `<div class="hb"><span>${esc(l.replace(' e RH',''))}</span><span class="tr"><i style="width:${n / mx2 * 100}%"></i></span><b>${n}</b></div>`).join('')
+    : '<p class="small" style="margin:0">Quando ela marcar vagas como Candidatada, os números aparecem aqui.</p>';
+}
 
 function openJob(id){
   const j = JOBS.find(x => x.id === id); if (!j) return;
   openId = id;
-  const st = stOf(id), [lv] = level(j.nota), g = gapsOf(j), cv = cvList(j);
+  const st = stOf(id), [lv] = level(j.nota), cv = cvList(j), ia = j.ia;
+  const g = ia && ia.faltando && ia.faltando.length ? ia.faltando : gapsOf(j);
+  const dicas = ia && ia.dicas && ia.dicas.length ? ia.dicas : tips(j);
   $('dHead').innerHTML = `<button class="x" id="dClose" aria-label="Fechar">×</button><small style="color:var(--sand)">${esc(j.site)} · publicada em ${fdate(j.data)}</small>
     <h2 id="dTitle">${esc(j.cargo)}</h2><div class="co">${esc(j.empresa)}</div>
     <div class="tags"><span class="tag">${esc(j.mod === '?' ? j.city + ' · modalidade a confirmar' : j.mod === 'Remoto' ? 'Remoto' : j.city + ' · ' + j.mod)}</span><span class="tag">${esc(salary(j))}</span>${j.warn.map(w => `<span class="tag warn">${esc(w)}</span>`).join('')}</div>`;
   $('dBody').innerHTML = `
     <div class="sec match">${ring(j.nota, 76)}<p><b>${lv}.</b> ${cv.length ? 'O anúncio fala de ' + esc(cv.slice(0,5).join(', ')) + ', que estão no currículo dela.' : 'Poucas palavras do currículo aparecem no anúncio.'}</p></div>
-    <div class="sec"><h3>Dicas para esta candidatura</h3><ol class="tips">${tips(j).map(t => `<li>${esc(t)}</li>`).join('')}</ol>
-      <p class="small">${LIVE ? '' : 'Na demo as dicas saem de regras simples; na versão final, a IA escreve dicas sob medida.'}</p></div>
+    ${ia ? `<div class="sec ia"><h3>Análise da IA${ia.compatibilidade ? ' · ' + esc(ia.compatibilidade) + '% compatível' : ''}</h3><p>${esc(ia.resumo)}</p>${ia.pontos_fortes && ia.pontos_fortes.length ? `<ul>${ia.pontos_fortes.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>` : ''}
+    <div class="sec"><h3>${ia ? 'Dicas da IA para esta candidatura' : 'Dicas para esta candidatura'}</h3><ol class="tips">${dicas.map(t => `<li>${esc(t)}</li>`).join('')}</ol>
+      <p class="small">${ia ? '' : LIVE ? 'A análise da IA aparece aqui alguns minutos depois que a vaga é coletada.' : 'Na demo as dicas saem de regras simples; na versão online, a IA escreve dicas sob medida.'}</p></div>
+    <div class="sec"><h3>Preparar candidatura</h3><div class="mats">${MATS.map(([k,l]) => `<button data-mat="${k}" aria-pressed="false">${l}</button>`).join('')}</div>
+      <div class="matout" id="matOut" aria-live="polite"></div><div class="da" id="matActs" hidden style="margin-top:8px"><button class="btn ghost" id="matCopy">Copiar texto</button></div></div>
     ${g.length ? `<div class="sec"><h3>Pedido no anúncio e ausente no currículo</h3><div class="gap">${g.map(x => `<span>${esc(x)}</span>`).join('')}</div></div>` : ''}
+    ${st === 'cand' && S.dt && S.dt[id] ? `<p class="small">Candidatou-se em ${fdate(S.dt[id])} (há ${diasDesde(S.dt[id])} dias).</p>` : ''}
     <div class="sec"><h3>Etapa</h3><div class="status">${ST_ALL.map(([k,l]) => `<button data-st="${k}" aria-pressed="${st === k}">${l}</button>`).join('')}</div></div>
     <div class="sec"><h3><label for="note">Anotações</label></h3><textarea id="note" placeholder="Ex.: mandei currículo em 30/12, falar com Ana do RH">${esc(S.notes[id] || '')}</textarea></div>
     <div class="sec da"><a class="btn dark" href="${esc(j.link)}" target="_blank" rel="noopener">Abrir anúncio</a><button class="btn ghost" id="dCopy">Copiar link</button></div>
@@ -509,13 +647,31 @@ function openJob(id){
   $('drawer').classList.add('on'); $('scrim').classList.add('on'); $('drawer').setAttribute('aria-hidden','false');
   setTimeout(() => $('dClose')?.focus(), 50);
 }
+async function abrirMaterial(tipo, btn){
+  const id = openId, out = $('matOut');
+  document.querySelectorAll('[data-mat]').forEach(b => b.setAttribute('aria-pressed', b === btn));
+  $('matActs').hidden = true;
+  if (!LIVE) { out.textContent = 'Disponível na versão online do Minha Vaga: lá a IA escreve este texto usando o currículo dela e o anúncio da vaga.'; return; }
+  MAT[id] = MAT[id] || {};
+  if (!MAT[id][tipo]) {
+    try { const d = await db.doc(`usuarios/${uid}/materiais/${id}_${tipo}`).get(); if (d.exists) MAT[id][tipo] = d.data().texto; } catch (e) {}
+  }
+  if (!MAT[id][tipo]) {
+    out.textContent = 'A IA está escrevendo… leva uns 20 segundos.';
+    try { const r = await fns.httpsCallable('gerar_material')({vagaId: id, tipo}); MAT[id][tipo] = r.data.texto; }
+    catch (e) { if (openId === id) out.textContent = 'Não deu certo: ' + (e.message || e) + ' Tente de novo.'; return; }
+  }
+  if (openId !== id) return;
+  out.textContent = MAT[id][tipo]; $('matActs').hidden = false;
+}
 function closeJob(){ openId = null; $('drawer').classList.remove('on'); $('scrim').classList.remove('on'); $('drawer').setAttribute('aria-hidden','true'); }
 
 function setView(v){
+  if (v && v.startsWith('vaga-')) { const id = v.slice(5); setTimeout(() => openJob(id), 0); v = 'vagas'; }
   view = ['vagas','candidaturas','cursos','perfil'].includes(v) ? v : 'vagas';
   for (const x of ['vagas','candidaturas','cursos','perfil']) { $('v-' + x).hidden = x !== view; $('t-' + x).setAttribute('aria-selected', x === view); }
 }
-function renderAll(){ renderHero(); renderAreas(); renderList(); renderBoard(); renderCursos(); }
+function renderAll(){ renderHero(); renderAreas(); renderList(); renderBoard(); renderFollow(); renderStats(); renderCursos(); }
 
 /* ---------- salvar ---------- */
 let saveT;
@@ -523,11 +679,17 @@ function save(){
   try { window.claude?.hot?.snapshot?.(() => S); } catch(e){}
   clearTimeout(saveT);
   saveT = setTimeout(() => {
-    if (LIVE && db && uid) db.doc('usuarios/' + uid).set({st: S.st, notes: S.notes, cur: S.cur || {}}, {merge: true}).catch(console.error);
+    if (LIVE && db && uid) db.doc('usuarios/' + uid).set({st: S.st, notes: S.notes, cur: S.cur || {}, dt: S.dt || {}, hist: S.hist || {}}, {mergeFields: ['st','notes','cur','dt','hist']}).catch(console.error);
     else try { localStorage.setItem(KEY, JSON.stringify(S)); } catch(e){}
   }, 400);
 }
-function setStatus(id, st){ if (st === 'nova') delete S.st[id]; else S.st[id] = st; save(); renderAll(); if (openId === id) openJob(id); }
+function setStatus(id, st){
+  if (stOf(id) === st) return;
+  S.dt = S.dt || {}; S.hist = S.hist || {};
+  if (st === 'nova') { delete S.st[id]; delete S.dt[id]; }
+  else { S.st[id] = st; S.dt[id] = hoje(); if (['cand','ent','resp'].includes(st)) { S.hist[id] = S.hist[id] || {}; S.hist[id][st] = S.hist[id][st] || hoje(); } }
+  save(); renderAll(); if (openId === id) openJob(id);
+}
 
 /* ---------- eventos ---------- */
 document.addEventListener('click', e => {
@@ -539,6 +701,11 @@ document.addEventListener('click', e => {
   if (m) { const i = COLS.findIndex(c => c[0] === stOf(m.dataset.mv)) + +m.dataset.d; if (COLS[i]) setStatus(m.dataset.mv, COLS[i][0]); return; }
   const t = e.target.closest('.tab'); if (t) { location.hash = t.dataset.v; return; }
   if (e.target.id === 'dClose' || e.target.id === 'scrim') closeJob();
+  const mt = e.target.closest('[data-mat]'); if (mt && openId) { abrirMaterial(mt.dataset.mat, mt); return; }
+  if (e.target.id === 'matCopy') { navigator.clipboard?.writeText($('matOut').textContent).then(() => e.target.textContent = 'Copiado', () => e.target.textContent = 'Não deu para copiar'); return; }
+  if (e.target.id === 'cvSave') { salvarPerfil({curriculo: $('pCurriculo').value.trim()}, 'cvMsg'); return; }
+  if (e.target.id === 'pushBtn') { ativarAvisos(); return; }
+  if (e.target.id === 'installBtn' && installEvt) { installEvt.prompt(); installEvt = null; e.target.hidden = true; return; }
   if (e.target.id === 'dCopy') { const j = JOBS.find(x => x.id === openId); navigator.clipboard?.writeText(j.link).then(() => e.target.textContent = 'Link copiado', () => e.target.textContent = 'Não deu para copiar'); }
 });
 document.addEventListener('change', e => { const c = e.target.dataset?.cur; if (c !== undefined) { S.cur = S.cur || {}; if (e.target.checked) S.cur[c] = 1; else delete S.cur[c]; save(); renderCursos(); } });
@@ -547,6 +714,30 @@ document.addEventListener('input', e => {
   if (e.target.id === 'q') renderList();
 });
 for (const id of ['fMod','fSort']) $(id).addEventListener('change', renderList);
+$('pForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const cargos = $('pCargos').value.split('\n').map(x => x.trim()).filter(Boolean).slice(0, 20);
+  const palavras = {};
+  for (const l of $('pPalavras').value.split('\n')) { const m = l.match(/^\s*(.+?)\s*[:=]\s*(-?\d+)\s*$/); if (m) palavras[m[1].toLowerCase()] = +m[2]; }
+  if (!cargos.length) return $('pMsg').textContent = 'Coloque pelo menos um cargo.';
+  if (!Object.keys(palavras).length) return $('pMsg').textContent = 'Coloque pelo menos uma palavra-chave no formato palavra: peso.';
+  salvarPerfil({cargos, cidade: $('pCidade').value.trim() || PERFIL_PADRAO.cidade, remoto: $('pRemoto').checked, palavras, nota_aviso: +$('pAviso').value || 50}, 'pMsg');
+});
+let installEvt = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; $('installBtn').hidden = false; });
+async function ativarAvisos(){
+  const m = t => $('pushMsg').textContent = t;
+  if (!LIVE) return m('Os avisos funcionam na versão online do Minha Vaga.');
+  if (!('Notification' in window) || !('serviceWorker' in navigator)) return m('Este navegador não aceita avisos. No iPhone, instale o app na Tela de Início e abra por lá.');
+  try {
+    if (await Notification.requestPermission() !== 'granted') return m('Os avisos foram bloqueados. Libere nas configurações do navegador para este site.');
+    m('Ativando…');
+    swReg = swReg || await navigator.serviceWorker.register('sw.js');
+    const token = await msgr.getToken(Object.assign({serviceWorkerRegistration: swReg}, CFG.vapidKey ? {vapidKey: CFG.vapidKey} : {}));
+    await db.doc('usuarios/' + uid).set({tokens: firebase.firestore.FieldValue.arrayUnion(token)}, {merge: true});
+    m('Avisos ativados neste aparelho.');
+  } catch (e) { m('Não foi possível ativar: ' + e.message); }
+}
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && openId) closeJob(); });
 addEventListener('hashchange', () => setView(location.hash.slice(1)));
 
@@ -618,7 +809,8 @@ setTimeout(() => $('qGo').focus(), 50);
 /* ---------- início ---------- */
 function boot(jobs, saved){
   JOBS = jobs.map(enrich);
-  S = Object.assign({st:{}, notes:{}, cur:{}}, saved || {});
+  S = Object.assign({st:{}, notes:{}, cur:{}, dt:{}, hist:{}}, saved || {});
+  if (!LIVE && S.perfil) PERFIL = Object.assign({}, PERFIL_PADRAO, S.perfil);
   $('meName').textContent = P.nomeCompleto; $('meRole').textContent = P.cargo + ' · ' + P.cidade;
   $('meAv').textContent = P.nomeCompleto.split(' ').filter(Boolean).map(w => w[0]).slice(0,2).join('').toUpperCase();
   renderProfile(); setView(location.hash.slice(1)); renderAll();
@@ -633,9 +825,14 @@ const load = src => new Promise((ok, err) => { const s = document.createElement(
 async function startLive(){
   $('demoNote').hidden = true;
   const V = '10.12.2';
-  for (const m of ['app','auth','firestore']) await load(`https://www.gstatic.com/firebasejs/${V}/firebase-${m}-compat.js`);
+  for (const m of ['app','auth','firestore','functions','messaging']) await load(`https://www.gstatic.com/firebasejs/${V}/firebase-${m}-compat.js`);
   firebase.initializeApp(CFG.firebase);
   db = firebase.firestore();
+  fns = firebase.app().functions('southamerica-east1');
+  try {
+    if ('serviceWorker' in navigator) swReg = await navigator.serviceWorker.register('sw.js');
+    if (firebase.messaging.isSupported()) { msgr = firebase.messaging(); msgr.onMessage(p => toast((p.notification?.title || 'Minha Vaga') + ': ' + (p.notification?.body || ''))); }
+  } catch (e) { console.warn('Avisos indisponíveis', e); }
   const auth = firebase.auth();
   auth.languageCode = 'pt';
   const msg = t => $('loginErr').textContent = t;
@@ -658,7 +855,9 @@ async function startLive(){
     }
     $('login').classList.remove('on'); uid = u.uid;
     try {
-      const [snap, me] = await Promise.all([db.collection('vagas').orderBy('nota','desc').limit(300).get(), db.doc('usuarios/' + uid).get()]);
+      const [snap, me, pf] = await Promise.all([db.collection('vagas').orderBy('nota','desc').limit(300).get(), db.doc('usuarios/' + uid).get(), db.doc('config/perfil').get()]);
+      PERFIL = Object.assign({}, PERFIL_PADRAO, pf.exists ? pf.data() : {});
+      if (!msgr) { $('pushBtn').disabled = true; $('pushMsg').textContent = 'Este navegador não aceita avisos. No iPhone, instale o app na Tela de Início e abra por lá.'; }
       boot(snap.docs.map(d => Object.assign({id: d.id}, d.data())), me.exists ? me.data() : null);
     } catch (e) {
       $('login').classList.add('on');

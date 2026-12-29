@@ -1,66 +1,98 @@
 """
-Minha Vaga — função de coleta (Cloud Functions for Firebase, Python)
+Minha Vaga — funções do servidor (Cloud Functions for Firebase, Python)
 
-Roda sozinha de manhã: a cada execução faz as próximas 5 buscas da lista
-(4 execuções, das 6h às 7h30, cobrem as 20 buscas) e grava as vagas
-compatíveis na coleção "vagas" do Firestore. O painel lê dessa coleção.
+- coletar_vagas ........ de manhã, faz as buscas do perfil e grava as vagas compatíveis
+- analisar_vaga ........ a cada vaga nova, a IA (Gemini no Vertex AI) analisa o anúncio
+                         e, se a nota for alta, manda aviso para o celular
+- analisar_pendentes ... de hora em hora, analisa as vagas que ficaram sem análise
+- gerar_material ....... chamada pelo app: currículo sob medida, carta ou preparação
+                         para entrevista de uma vaga
+- lembrar_followup ..... todo dia, avisa das candidaturas paradas há 7 dias ou mais
+- limpar_vagas_antigas . todo domingo, apaga vagas com mais de 30 dias
+
+O perfil (cargos, cidade, palavras-chave, currículo) fica no documento config/perfil
+do Firestore e é editado na aba Perfil do app. Os valores abaixo são o ponto de partida.
 """
 
 import hashlib
+import json
 import re
 import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
 
-from firebase_admin import firestore, initialize_app
-from firebase_functions import options, scheduler_fn
+from firebase_admin import firestore, initialize_app, messaging
+from firebase_functions import firestore_fn, https_fn, options, scheduler_fn
 
 initialize_app()
 
+PROJETO = "minha-vaga-77daa"
 REGIAO = "southamerica-east1"
 FUSO = "America/Sao_Paulo"
+URL_APP = "https://minha-vaga-77daa.web.app/"
 BUSCAS_POR_RODADA = 5
 NOTA_MINIMA = 10
-DIAS = 3  # idade máxima das vagas em cada coleta
+DIAS = 3
+
+# Quem pode usar o app (o mesmo controle está em firestore.rules)
+ACESSO = {"joaoengquim@gmail.com", "lizandradias2@hotmail.com"}
+
+# Modelos de IA, em ordem de preferência. O perfil pode trocar o primeiro.
+MODELOS = ["gemini-3.5-flash", "gemini-3.8-flash"]
 
 # ---------------------------------------------------------------------------
-# Perfil — mesmo conteúdo do script buscar_vagas_lizandra.py
+# Perfil padrão
 # ---------------------------------------------------------------------------
-CARGOS = [
-    "assistente administrativo", "analista administrativo",
-    "assistente de departamento pessoal", "analista de departamento pessoal",
-    "auxiliar de departamento pessoal", "assistente financeiro",
-    "contas a pagar", "assistente de RH", "auxiliar administrativo", "administrador",
-]
-CIDADE = "Montes Claros, MG"
-BUSCAS = [(c, CIDADE, False) for c in CARGOS] + [(c, "Brasil", True) for c in CARGOS]
-
-PALAVRAS_CHAVE = {
-    "departamento pessoal": 10, "folha de pagamento": 10, "folha": 5,
-    "admissao": 6, "admissoes": 6, "desligamento": 6, "rescisao": 5,
-    "beneficios": 5, "ferias": 5, "ponto": 3, "jornada": 4,
-    "afastamento": 4, "esocial": 4,
-    "contas a pagar": 8, "financeiro": 5, "lancamento": 4,
-    "notas fiscais": 4, "nota fiscal": 4, "conciliacao": 3,
-    "administrativo": 6, "administracao": 5, "contratos": 4,
-    "documentos": 3, "relatorios": 3, "planilhas": 3, "excel": 4,
-    "fornecedores": 4, "compras": 4, "atendimento": 2, "erp": 3,
-    "sistema de gestao": 3, "rh": 4, "recursos humanos": 5,
-    "superior completo": 3, "graduacao em administracao": 5, "ensino superior": 2,
+PERFIL_PADRAO = {
+    "cargos": [
+        "assistente administrativo", "analista administrativo",
+        "assistente de departamento pessoal", "analista de departamento pessoal",
+        "auxiliar de departamento pessoal", "assistente financeiro",
+        "contas a pagar", "assistente de RH", "auxiliar administrativo", "administrador",
+    ],
+    "cidade": "Montes Claros, MG",
+    "remoto": True,
+    "palavras": {
+        "departamento pessoal": 10, "folha de pagamento": 10, "folha": 5,
+        "admissão": 6, "admissões": 6, "desligamento": 6, "rescisão": 5,
+        "benefícios": 5, "férias": 5, "ponto": 3, "jornada": 4,
+        "afastamento": 4, "esocial": 4,
+        "contas a pagar": 8, "financeiro": 5, "lançamento": 4,
+        "notas fiscais": 4, "nota fiscal": 4, "conciliação": 3,
+        "administrativo": 6, "administração": 5, "contratos": 4,
+        "documentos": 3, "relatórios": 3, "planilhas": 3, "excel": 4,
+        "fornecedores": 4, "compras": 4, "atendimento": 2, "erp": 3,
+        "sistema de gestão": 3, "rh": 4, "recursos humanos": 5,
+        "superior completo": 3, "graduação em administração": 5, "ensino superior": 2,
+    },
+    "penalidades": {
+        "estágio": -25, "estagiário": -25, "jovem aprendiz": -25, "aprendiz": -20,
+        "trainee": -10, "gerente": -15, "coordenador": -12, "coordenadora": -12,
+        "diretor": -25, "sênior": -8, "motorista": -30, "vendedor": -15,
+        "televendas": -15, "operador de caixa": -20,
+    },
+    "bonus_titulo": {
+        "departamento pessoal": 15, "dp": 8, "administrativo": 10, "administrativa": 10,
+        "contas a pagar": 12, "financeiro": 6, "rh": 6, "recursos humanos": 6,
+        "pleno": 4, "folha": 10,
+    },
+    "nota_aviso": 50,
+    "modelo": MODELOS[0],
+    # O currículo não fica no código: é colado na aba Perfil e salvo em config/perfil.
+    "curriculo": "",
 }
-PENALIDADES = {
-    "estagio": -25, "estagiario": -25, "jovem aprendiz": -25, "aprendiz": -20,
-    "trainee": -10, "gerente": -15, "coordenador": -12, "coordenadora": -12,
-    "diretor": -25, "senior": -8, "motorista": -30, "vendedor": -15,
-    "televendas": -15, "operador de caixa": -20,
-}
-BONUS_TITULO = {
-    "departamento pessoal": 15, "dp": 8, "administrativo": 10, "administrativa": 10,
-    "contas a pagar": 12, "financeiro": 6, "rh": 6, "recursos humanos": 6,
-    "pleno": 4, "folha": 10,
-}
 
 
+def get_perfil(db):
+    salvo = db.document("config/perfil").get().to_dict() or {}
+    perfil = dict(PERFIL_PADRAO)
+    perfil.update({k: v for k, v in salvo.items() if v not in (None, "", [], {})})
+    return perfil
+
+
+# ---------------------------------------------------------------------------
+# Nota de compatibilidade
+# ---------------------------------------------------------------------------
 def normalizar(texto) -> str:
     if not isinstance(texto, str):
         return ""
@@ -72,13 +104,14 @@ def contem(texto: str, termo: str) -> bool:
     return re.search(r"(?<!\w)" + re.escape(termo) + r"(?!\w)", texto) is not None
 
 
-def avaliar(titulo: str, descricao: str):
+def avaliar(perfil, titulo: str, descricao: str):
     t, d = normalizar(titulo), normalizar(descricao)
     texto = f"{t} {d}"
-    achadas = [k for k in PALAVRAS_CHAVE if contem(texto, k)]
-    nota = sum(PALAVRAS_CHAVE[k] for k in achadas)
-    nota += sum(v for k, v in BONUS_TITULO.items() if contem(t, k))
-    nota += sum(v for k, v in PENALIDADES.items() if contem(t, k))
+    palavras = {normalizar(k): int(v) for k, v in perfil["palavras"].items()}
+    achadas = [k for k in palavras if contem(texto, k)]
+    nota = sum(palavras[k] for k in achadas)
+    nota += sum(int(v) for k, v in perfil["bonus_titulo"].items() if contem(t, normalizar(k)))
+    nota += sum(int(v) for k, v in perfil["penalidades"].items() if contem(t, normalizar(k)))
     return nota, ", ".join(achadas[:8])
 
 
@@ -95,43 +128,44 @@ def numero(valor):
         return None
 
 
+# ---------------------------------------------------------------------------
+# Coleta
+# ---------------------------------------------------------------------------
 def buscar(cargo, local, remoto):
-    from jobspy import scrape_jobs  # importado aqui para a função iniciar mais rápido
+    from jobspy import scrape_jobs
 
     return scrape_jobs(
         site_name=["indeed", "linkedin", "glassdoor"],
-        search_term=cargo,
-        location=local,
-        is_remote=remoto,
-        results_wanted=25,
-        hours_old=DIAS * 24,
-        country_indeed="Brazil",
-        fetch_description=True,
-        description_format="markdown",
-        verbose=0,
+        search_term=cargo, location=local, is_remote=remoto,
+        results_wanted=25, hours_old=DIAS * 24, country_indeed="Brazil",
+        fetch_description=True, description_format="markdown", verbose=0,
     )
 
 
-@scheduler_fn.on_schedule(
-    schedule="*/30 6-7 * * *",   # 6h00, 6h30, 7h00 e 7h30
-    timezone=FUSO,
-    region=REGIAO,
-    memory=options.MemoryOption.GB_1,
-    timeout_sec=540,
-)
+@scheduler_fn.on_schedule(schedule="*/30 6-7 * * *", timezone=FUSO, region=REGIAO,
+                          memory=options.MemoryOption.GB_1, timeout_sec=540)
 def coletar_vagas(event: scheduler_fn.ScheduledEvent) -> None:
     db = firestore.client()
-    cursor_ref = db.document("sistema/coleta")
-    cursor = (cursor_ref.get().to_dict() or {}).get("proxima", 0) % len(BUSCAS)
+    perfil = get_perfil(db)
+    buscas = [(c, perfil["cidade"], False) for c in perfil["cargos"]]
+    if perfil.get("remoto", True):
+        buscas += [(c, "Brasil", True) for c in perfil["cargos"]]
+    if not buscas:
+        return
 
-    rodada = BUSCAS[cursor:cursor + BUSCAS_POR_RODADA]
-    gravadas = 0
+    cursor_ref = db.document("sistema/coleta")
+    cursor = (cursor_ref.get().to_dict() or {}).get("proxima", 0) % len(buscas)
+    rodada = buscas[cursor:cursor + BUSCAS_POR_RODADA]
+    gravadas, por_site, erros = 0, {}, []
+
     for cargo, local, remoto in rodada:
         try:
             df = buscar(cargo, local, remoto)
-        except Exception as erro:  # um site fora do ar não para a rodada
-            print(f"Falha em '{cargo}' ({local}): {erro}")
+        except Exception as erro:
+            erros.append(f"{cargo}: {erro}")
             continue
+        for site, msg in (getattr(df, "attrs", {}) or {}).get("errors", {}).items():
+            erros.append(f"{site}: {str(msg)[:120]}")
 
         lote = db.batch()
         for _, v in df.iterrows():
@@ -139,36 +173,253 @@ def coletar_vagas(event: scheduler_fn.ScheduledEvent) -> None:
             if not link:
                 continue
             titulo, descricao = texto(v.get("title")), texto(v.get("description"))
-            nota, palavras = avaliar(titulo, descricao)
+            nota, palavras = avaliar(perfil, titulo, descricao)
             if nota < NOTA_MINIMA:
                 continue
+            site = texto(v.get("site"))
+            por_site[site] = por_site.get(site, 0) + 1
             doc_id = hashlib.sha1(link.encode()).hexdigest()[:20]
             lote.set(db.collection("vagas").document(doc_id), {
-                "cargo": titulo,
-                "empresa": texto(v.get("company")),
-                "local": texto(v.get("location")),
-                "site": texto(v.get("site")),
+                "cargo": titulo, "empresa": texto(v.get("company")),
+                "local": texto(v.get("location")), "site": site,
                 "data": texto(v.get("date_posted"))[:10],
-                "smin": numero(v.get("min_amount")),
-                "smax": numero(v.get("max_amount")),
-                "link": link,
-                "cv": palavras,
-                "nota": nota,
+                "smin": numero(v.get("min_amount")), "smax": numero(v.get("max_amount")),
+                "link": link, "cv": palavras, "nota": nota,
                 "desc": re.sub(r"[*#\\]+", "", descricao)[:4000],
                 "busca": f"{cargo} ({'remoto' if remoto else local})",
                 "atualizada_em": firestore.SERVER_TIMESTAMP,
             }, merge=True)
             gravadas += 1
         lote.commit()
-        time.sleep(10)  # pausa para os sites não bloquearem
+        time.sleep(10)
 
-    cursor_ref.set({"proxima": cursor + len(rodada), "ultima": firestore.SERVER_TIMESTAMP}, merge=True)
-    print(f"Rodada {cursor}–{cursor + len(rodada) - 1}: {gravadas} vagas gravadas")
+    cursor_ref.set({"proxima": cursor + len(rodada), "ultima": firestore.SERVER_TIMESTAMP,
+                    "ultima_rodada": {"vagas": gravadas, "por_site": por_site, "erros": erros[:10]}},
+                   merge=True)
+    print(f"Rodada {cursor}–{cursor + len(rodada) - 1}: {gravadas} vagas gravadas {por_site}; erros: {erros[:5]}")
+
+
+# ---------------------------------------------------------------------------
+# IA
+# ---------------------------------------------------------------------------
+def gerar(perfil, prompt: str, json_saida: bool = False, temperatura: float = 0.4) -> str:
+    from google import genai
+    from google.genai import types
+
+    cliente = genai.Client(vertexai=True, project=PROJETO, location="global")
+    config = types.GenerateContentConfig(
+        temperature=temperatura,
+        response_mime_type="application/json" if json_saida else "text/plain",
+    )
+    modelos = [perfil.get("modelo") or MODELOS[0]] + [m for m in MODELOS if m != perfil.get("modelo")]
+    ultimo_erro = None
+    for modelo in modelos:
+        try:
+            resp = cliente.models.generate_content(model=modelo, contents=prompt, config=config)
+            return resp.text or ""
+        except Exception as erro:  # modelo indisponível: tenta o próximo
+            ultimo_erro = erro
+            print(f"Modelo {modelo} falhou: {erro}")
+    raise RuntimeError(f"Nenhum modelo de IA respondeu: {ultimo_erro}")
+
+
+PROMPT_ANALISE = """Você ajuda uma candidata a emprego no Brasil. Compare a vaga com o currículo dela e responda
+SOMENTE com um JSON válido, em português, neste formato:
+{{
+  "modalidade": "Remoto" | "Híbrido" | "Presencial" | "A confirmar",
+  "cidade": "cidade e UF onde se trabalha, ou vazio se remoto",
+  "resumo": "uma frase dizendo o que a vaga é e por que combina ou não com ela",
+  "compatibilidade": número de 0 a 100,
+  "pontos_fortes": ["até 4 experiências dela que a vaga pede"],
+  "faltando": ["até 4 requisitos da vaga que não aparecem no currículo"],
+  "dicas": ["3 a 5 dicas práticas e específicas para esta candidatura, citando experiências reais dela"],
+  "alerta": "algo que exige atenção (vaga exclusiva PCD, temporária, presencial longe de {cidade}, pede só WhatsApp) ou vazio"
+}}
+Não invente experiências que não estão no currículo. A cidade dela é {cidade}.
+
+CURRÍCULO:
+{curriculo}
+
+VAGA: {cargo} — {empresa} — {local}
+ANÚNCIO:
+{desc}
+"""
+
+
+def avisar(db, titulo: str, corpo: str, link: str):
+    """Manda notificação para todos os aparelhos cadastrados."""
+    tokens, donos = [], []
+    for u in db.collection("usuarios").stream():
+        for tk in (u.to_dict() or {}).get("tokens", []) or []:
+            tokens.append(tk)
+            donos.append(u.reference)
+    if not tokens:
+        return 0
+    msg = messaging.MulticastMessage(
+        tokens=tokens,
+        notification=messaging.Notification(title=titulo, body=corpo),
+        webpush=messaging.WebpushConfig(
+            notification=messaging.WebpushNotification(icon=URL_APP + "icone-192.png"),
+            fcm_options=messaging.WebpushFCMOptions(link=link),
+        ),
+    )
+    resp = messaging.send_each_for_multicast(msg)
+    for i, r in enumerate(resp.responses):  # remove aparelhos que não existem mais
+        if not r.success and r.exception and "registration" in str(r.exception).lower():
+            donos[i].update({"tokens": firestore.ArrayRemove([tokens[i]])})
+    return resp.success_count
+
+
+def analisar(db, perfil, ref, vaga):
+    """Pede à IA a análise da vaga e grava no campo "ia". Devolve a análise ou None."""
+    if not perfil.get("curriculo"):
+        print("Sem currículo em config/perfil: análise adiada.")
+        return None
+    try:
+        bruto = gerar(perfil, PROMPT_ANALISE.format(
+            cidade=perfil["cidade"], curriculo=perfil["curriculo"],
+            cargo=vaga.get("cargo", ""), empresa=vaga.get("empresa", ""),
+            local=vaga.get("local", ""), desc=(vaga.get("desc") or "")[:3500],
+        ), json_saida=True, temperatura=0.3)
+        ia = json.loads(bruto[bruto.find("{"):bruto.rfind("}") + 1])
+        ia = {
+            "modalidade": str(ia.get("modalidade", "A confirmar"))[:20],
+            "cidade": str(ia.get("cidade", ""))[:80],
+            "resumo": str(ia.get("resumo", ""))[:400],
+            "compatibilidade": int(ia.get("compatibilidade") or 0),
+            "pontos_fortes": [str(x)[:160] for x in ia.get("pontos_fortes", [])][:4],
+            "faltando": [str(x)[:120] for x in ia.get("faltando", [])][:4],
+            "dicas": [str(x)[:300] for x in ia.get("dicas", [])][:5],
+            "alerta": str(ia.get("alerta", ""))[:200],
+        }
+        ref.update({"ia": ia, "ia_em": firestore.SERVER_TIMESTAMP})
+        return ia
+    except Exception as erro:
+        print(f"Análise da vaga {ref.id} falhou: {erro}")
+        return None
+
+
+@firestore_fn.on_document_created(document="vagas/{vaga_id}", region=REGIAO,
+                                  memory=options.MemoryOption.MB_512, timeout_sec=120)
+def analisar_vaga(event: firestore_fn.Event[firestore_fn.DocumentSnapshot]) -> None:
+    snap = event.data
+    if snap is None:
+        return
+    vaga = snap.to_dict() or {}
+    db = firestore.client()
+    perfil = get_perfil(db)
+    ia = analisar(db, perfil, snap.reference, vaga)
+    if int(vaga.get("nota", 0)) >= int(perfil.get("nota_aviso", 50)):
+        corpo = f"{vaga.get('empresa', '')} · {vaga.get('local', '')}"
+        if ia and ia.get("resumo"):
+            corpo = ia["resumo"]
+        avisar(db, f"Vaga nova: {vaga.get('cargo', '')}", corpo[:180],
+               URL_APP + "#vaga-" + event.params["vaga_id"])
+
+
+@scheduler_fn.on_schedule(schedule="15 8-22 * * *", timezone=FUSO, region=REGIAO,
+                          memory=options.MemoryOption.MB_512, timeout_sec=540)
+def analisar_pendentes(event: scheduler_fn.ScheduledEvent) -> None:
+    """De hora em hora, analisa até 25 vagas que ainda não têm análise (vagas antigas ou falhas)."""
+    db = firestore.client()
+    perfil = get_perfil(db)
+    feitas = 0
+    for doc in db.collection("vagas").order_by("nota", direction=firestore.Query.DESCENDING).limit(300).stream():
+        if feitas >= 25:
+            break
+        vaga = doc.to_dict() or {}
+        if vaga.get("ia"):
+            continue
+        analisar(db, perfil, doc.reference, vaga)
+        feitas += 1
+    print(f"{feitas} vagas analisadas")
+
+
+PROMPTS_MATERIAL = {
+    "curriculo": """Reescreva o currículo abaixo, em português, sob medida para a vaga. Mantenha só fatos verdadeiros
+do currículo original (não invente cargos, datas, cursos nem números). Reordene e reescreva para destacar o que a vaga
+pede, use as palavras-chave do anúncio quando forem verdadeiras para ela, e mantenha no máximo uma página.
+Formato em texto simples, com títulos em MAIÚSCULAS: nome e contato, RESUMO PROFISSIONAL (3 linhas),
+EXPERIÊNCIA (com 3 a 5 tópicos por empresa), FORMAÇÃO, HABILIDADES.""",
+    "carta": """Escreva uma carta de apresentação curta (até 220 palavras), em português, da candidata para esta vaga.
+Tom profissional e caloroso, sem exageros. Cite 2 ou 3 experiências reais do currículo que respondem ao que a vaga pede.
+Não invente fatos. Termine com o nome e o contato dela. Texto simples, pronto para colar num e-mail.""",
+    "entrevista": """Prepare a candidata para a entrevista desta vaga, em português. Liste 8 perguntas prováveis
+(técnicas e comportamentais). Para cada uma, dê uma sugestão de resposta curta usando experiências REAIS do currículo
+(no formato situação, ação e resultado, sem inventar números). Depois, 3 perguntas que ela pode fazer ao entrevistador
+e 3 cuidados finais. Texto simples, com numeração.""",
+}
+
+
+@https_fn.on_call(region=REGIAO, memory=options.MemoryOption.MB_512, timeout_sec=120)
+def gerar_material(req: https_fn.CallableRequest):
+    token = (req.auth.token if req.auth else {}) or {}
+    email = str(token.get("email", "")).lower()
+    if email not in ACESSO or not token.get("email_verified"):
+        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.PERMISSION_DENIED, "Sem acesso ao Minha Vaga.")
+    tipo = (req.data or {}).get("tipo")
+    vaga_id = str((req.data or {}).get("vagaId", ""))
+    if tipo not in PROMPTS_MATERIAL or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", vaga_id):
+        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.INVALID_ARGUMENT, "Pedido inválido.")
+
+    db = firestore.client()
+    vaga = db.document(f"vagas/{vaga_id}").get().to_dict()
+    if not vaga:
+        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.NOT_FOUND, "Vaga não encontrada.")
+    perfil = get_perfil(db)
+    if not perfil.get("curriculo"):
+        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.FAILED_PRECONDITION,
+                                  "Cole o currículo na aba Perfil antes de usar a IA.")
+    prompt = (f"{PROMPTS_MATERIAL[tipo]}\n\nCURRÍCULO:\n{perfil['curriculo']}\n\n"
+              f"VAGA: {vaga.get('cargo', '')} — {vaga.get('empresa', '')} — {vaga.get('local', '')}\n"
+              f"ANÚNCIO:\n{(vaga.get('desc') or '')[:3500]}")
+    try:
+        saida = gerar(perfil, prompt, temperatura=0.5).strip()
+    except Exception as erro:
+        print(f"gerar_material falhou: {erro}")
+        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.UNAVAILABLE, "A IA não respondeu. Tente de novo.")
+    db.document(f"usuarios/{req.auth.uid}/materiais/{vaga_id}_{tipo}").set(
+        {"texto": saida, "tipo": tipo, "vaga": vaga_id, "criado_em": firestore.SERVER_TIMESTAMP})
+    return {"texto": saida}
+
+
+# ---------------------------------------------------------------------------
+# Follow-up e limpeza
+# ---------------------------------------------------------------------------
+@scheduler_fn.on_schedule(schedule="7 9 * * *", timezone=FUSO, region=REGIAO)
+def lembrar_followup(event: scheduler_fn.ScheduledEvent) -> None:
+    db = firestore.client()
+    hoje = datetime.now(timezone(timedelta(hours=-3))).date()
+    for u in db.collection("usuarios").stream():
+        d = u.to_dict() or {}
+        st, dt, lemb, tokens = d.get("st", {}), d.get("dt", {}), d.get("lemb", {}), d.get("tokens", [])
+        if not tokens:
+            continue
+        parados = []
+        for vid, etapa in st.items():
+            if etapa != "cand" or lemb.get(vid) or not dt.get(vid):
+                continue
+            try:
+                dias = (hoje - datetime.strptime(dt[vid][:10], "%Y-%m-%d").date()).days
+            except ValueError:
+                continue
+            if dias >= 7:
+                parados.append(vid)
+        if not parados:
+            continue
+        primeira = db.document(f"vagas/{parados[0]}").get().to_dict() or {}
+        titulo = "Hora de dar retorno" if len(parados) == 1 else f"{len(parados)} candidaturas sem resposta"
+        corpo = (f"Faz uma semana que você se candidatou a {primeira.get('cargo', 'uma vaga')}. "
+                 "Que tal mandar uma mensagem para a empresa?")
+        msg = messaging.MulticastMessage(
+            tokens=tokens, notification=messaging.Notification(title=titulo, body=corpo[:180]),
+            webpush=messaging.WebpushConfig(fcm_options=messaging.WebpushFCMOptions(link=URL_APP + "#candidaturas")))
+        messaging.send_each_for_multicast(msg)
+        u.reference.set({"lemb": {vid: hoje.isoformat() for vid in parados}}, merge=True)
 
 
 @scheduler_fn.on_schedule(schedule="0 3 * * 0", timezone=FUSO, region=REGIAO)
 def limpar_vagas_antigas(event: scheduler_fn.ScheduledEvent) -> None:
-    """Todo domingo apaga vagas publicadas há mais de 30 dias."""
     db = firestore.client()
     limite = (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%Y-%m-%d")
     antigas = db.collection("vagas").where("data", "<", limite).limit(400).stream()
