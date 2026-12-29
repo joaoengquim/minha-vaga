@@ -1,0 +1,53 @@
+# Publica o Minha Vaga no Firebase a cada alteração enviada para a branch main.
+# Enquanto o segredo FIREBASE_SERVICE_ACCOUNT não estiver cadastrado no GitHub,
+# o processo só mostra um aviso e não publica nada.
+name: Publicar no Firebase
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: firebase-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      TEM_CHAVE: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Falta configurar
+        if: env.TEM_CHAVE != 'true'
+        run: echo "::notice::Cadastre o segredo FIREBASE_SERVICE_ACCOUNT (veja o README) para ativar a publicação automática."
+
+      - uses: actions/setup-python@v5
+        if: env.TEM_CHAVE == 'true'
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        if: env.TEM_CHAVE == 'true'
+        with:
+          node-version: "20"
+
+      - name: Instalar dependências das funções
+        if: env.TEM_CHAVE == 'true'
+        run: |
+          cd functions
+          python -m venv venv
+          . venv/bin/activate
+          pip install -r requirements.txt
+
+      - name: Publicar site, regras e funções
+        if: env.TEM_CHAVE == 'true'
+        env:
+          CHAVE: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/chave.json"
+          printf '%s' "$CHAVE" > "$GOOGLE_APPLICATION_CREDENTIALS"
+          npx --yes firebase-tools deploy --non-interactive --force
+          rm -f "$GOOGLE_APPLICATION_CREDENTIALS"

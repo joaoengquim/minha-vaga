@@ -1,0 +1,9 @@
+functions/venv/
+__pycache__/
+*.pyc
+.firebase/
+node_modules/
+*.log
+.DS_Store
+chave*.json
+*-firebase-adminsdk-*.json
