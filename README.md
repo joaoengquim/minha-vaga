@@ -33,7 +33,7 @@ Abra `public/index.html` no navegador. Com `firebase: null` em `config.js`, o ap
 
 - `public/config.js`: troque `firebase: null` pelo objeto copiado no passo 6.
 - `.firebaserc`: troque `ID-DO-SEU-PROJETO` pelo ID do projeto.
-- `firestore.rules`: troque `SEU-EMAIL@gmail.com` pelos e-mails Google que podem entrar no app.
+- `firestore.rules`: a lista de e-mails que podem entrar no app (hoje: joaoengquim@gmail.com e lizandradias2@hotmail.com). Para incluir alguém, acrescente o e-mail ali.
 
 ## 4. Publicar
 

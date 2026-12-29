@@ -2,10 +2,14 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Troque pelos e-mails Google de quem pode usar o app
+    // E-mails que podem usar o app (com e-mail confirmado)
     function permitido() {
       return request.auth != null
-        && request.auth.token.email in ['SEU-EMAIL@gmail.com'];
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.lower() in [
+          'joaoengquim@gmail.com',
+          'lizandradias2@hotmail.com'
+        ];
     }
 
     // Vagas: só a função de coleta grava; quem está na lista lê
