@@ -1,0 +1,19 @@
+# Roda agora uma tarefa agendada (não muda o horário dela).
+name: Rodar tarefa agendada
+on:
+  workflow_dispatch:
+    inputs:
+      tarefa:
+        description: "Parte do nome (ex.: analisar_pendentes)"
+        default: "analisar_pendentes"
+jobs:
+  rodar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - run: |
+          JOB=$(gcloud scheduler jobs list --location=southamerica-east1 --project=minha-vaga-77daa --format='value(name)' | grep "${{ inputs.tarefa }}" | head -1)
+          gcloud scheduler jobs run "$JOB" --location=southamerica-east1 --project=minha-vaga-77daa && echo "disparada: ${JOB##*/}"
