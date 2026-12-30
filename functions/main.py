@@ -467,7 +467,8 @@ def gerar_claude(partes, json_saida: bool = False, temperatura: float = 0.4, max
     if json_saida:
         conteudo.append({"type": "text", "text": "Responda somente com o JSON, sem nenhum texto antes ou depois."})
     cliente = anthropic.Anthropic(api_key=chave, max_retries=2, timeout=150)
-    resp = cliente.messages.create(model=modelo, max_tokens=max_tokens, temperature=temperatura,
+    # a biblioteca anthropic 2.x não aceita mais "temperature": o modelo usa o padrão dele
+    resp = cliente.messages.create(model=modelo, max_tokens=max_tokens,
                                    messages=[{"role": "user", "content": conteudo}])
     return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
 
