@@ -215,8 +215,23 @@ def coletar_vagas(event: scheduler_fn.ScheduledEvent) -> None:
 # ---------------------------------------------------------------------------
 # IA
 # ---------------------------------------------------------------------------
+MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto",
+         "setembro", "outubro", "novembro", "dezembro"]
+
+
+def com_data(prompt):
+    """Diz à IA a data de hoje, para ela não tratar datas recentes como futuras."""
+    hoje = datetime.now(timezone(timedelta(hours=-3)))
+    aviso = (f"Data de hoje: {hoje.day} de {MESES[hoje.month - 1]} de {hoje.year}. "
+             "Considere datas até hoje como passadas ou atuais, nunca como erro de digitação.\n\n")
+    if isinstance(prompt, list):
+        return [aviso] + prompt
+    return aviso + str(prompt)
+
+
 def gerar(perfil, prompt, json_saida: bool = False, temperatura: float = 0.4) -> str:
     """prompt pode ser um texto ou uma lista de partes (texto, arquivo)."""
+    prompt = com_data(prompt)
     from google import genai
     from google.genai import types
 
@@ -246,8 +261,7 @@ def gerar_claude(partes, json_saida: bool = False, temperatura: float = 0.4, max
     chave = (ANTHROPIC_KEY.value or "").strip()
     if not chave:
         raise RuntimeError("chave ANTHROPIC_API_KEY ausente")
-    if not isinstance(partes, list):
-        partes = [partes]
+    partes = com_data(partes if isinstance(partes, list) else [partes])
     conteudo = []
     for p in partes:
         if isinstance(p, tuple) and p[0] == "pdf":
@@ -385,20 +399,95 @@ def analisar_pendentes(event: scheduler_fn.ScheduledEvent) -> None:
     print(f"{feitas} vagas analisadas")
 
 
+REGRAS_VERDADE = ("Use só fatos do currículo original: não invente cargos, empresas, datas, cursos, números, "
+                  "resultados, ferramentas nem LinkedIn. Se algo não estiver no currículo, deixe o campo vazio.")
+
 PROMPTS_MATERIAL = {
-    "curriculo": """Reescreva o currículo abaixo, em português, sob medida para a vaga. Mantenha só fatos verdadeiros
-do currículo original (não invente cargos, datas, cursos nem números). Reordene e reescreva para destacar o que a vaga
-pede, use as palavras-chave do anúncio quando forem verdadeiras para ela, e mantenha no máximo uma página.
-Formato em texto simples, com títulos em MAIÚSCULAS: nome e contato, RESUMO PROFISSIONAL (3 linhas),
-EXPERIÊNCIA (com 3 a 5 tópicos por empresa), FORMAÇÃO, HABILIDADES.""",
-    "carta": """Escreva uma carta de apresentação curta (até 220 palavras), em português, da candidata para esta vaga.
-Tom profissional e caloroso, sem exageros. Cite 2 ou 3 experiências reais do currículo que respondem ao que a vaga pede.
-Não invente fatos. Termine com o nome e o contato dela. Texto simples, pronto para colar num e-mail.""",
+    "curriculo": """Monte um currículo sob medida para a vaga, em português, otimizado para robôs de recrutamento (ATS).
+Responda SOMENTE com um JSON válido neste formato:
+{
+  "nome": "nome completo",
+  "cidade": "Cidade/UF (sem endereço)",
+  "telefone": "telefone como está no currículo",
+  "email": "e-mail",
+  "linkedin": "link do LinkedIn ou portfólio, só se existir no currículo",
+  "objetivo": "cargo pretendido, em uma linha, alinhado ao título da vaga",
+  "resumo": "parágrafo de 3 a 4 linhas com experiência, especialidades e resultados reais, usando palavras-chave verdadeiras da vaga",
+  "experiencias": [{"cargo": "", "empresa": "", "periodo": "mm/aaaa – mm/aaaa ou mm/aaaa – atual",
+                    "topicos": ["frases curtas que começam com verbo de ação no passado, em 1ª pessoa (ex.: Conferi, Organizei, Negociei)"]}],
+  "formacao": [{"curso": "", "instituicao": "", "conclusao": "ano de conclusão ou previsão"}],
+  "habilidades": ["ferramentas, sistemas, softwares e competências técnicas verdadeiras, priorizando as que a vaga pede"],
+  "idiomas": ["idioma – nível, só se estiver no currículo"],
+  "certificacoes": ["cursos e certificações, só se estiverem no currículo"]
+}
+Regras: ordem cronológica inversa (mais recente primeiro); 3 a 5 tópicos na experiência mais recente e relevante,
+2 a 4 nas demais; destaque resultados concretos só quando o currículo trouxer; habilidades com 6 a 12 itens;
+tudo deve caber em UMA página A4.""",
+    "carta": """Escreva uma carta de apresentação curta (até 230 palavras), em português, da candidata para esta vaga.
+Tom profissional e caloroso, sem exageros. Cite 2 ou 3 experiências reais que respondem ao que a vaga pede.
+Responda SOMENTE com um JSON válido neste formato:
+{
+  "nome": "", "cidade": "Cidade/UF", "telefone": "", "email": "", "linkedin": "só se existir",
+  "saudacao": "ex.: Prezada equipe de recrutamento da NOME DA EMPRESA,",
+  "paragrafos": ["3 ou 4 parágrafos"],
+  "despedida": "Atenciosamente,"
+}""",
     "entrevista": """Prepare a candidata para a entrevista desta vaga, em português. Liste 8 perguntas prováveis
 (técnicas e comportamentais). Para cada uma, dê uma sugestão de resposta curta usando experiências REAIS do currículo
 (no formato situação, ação e resultado, sem inventar números). Depois, 3 perguntas que ela pode fazer ao entrevistador
-e 3 cuidados finais. Texto simples, com numeração.""",
+e 3 cuidados finais. Formate em Markdown simples: ## para os títulos das partes, listas numeradas,
+**negrito** só no início de cada pergunta ou cuidado. Não use tabelas.""",
 }
+
+
+def _lst(v, n=20, tam=300):
+    return [str(x).strip()[:tam] for x in (v or []) if str(x).strip()][:n]
+
+
+def limpar_doc(tipo, d):
+    """Valida o JSON da IA e devolve (doc, texto simples)."""
+    base = {k: str(d.get(k, "")).strip()[:160] for k in ("nome", "cidade", "telefone", "email", "linkedin")}
+    contato = " · ".join(x for x in (base["cidade"], base["telefone"], base["email"], base["linkedin"]) if x)
+    if tipo == "carta":
+        doc = {**base, "saudacao": str(d.get("saudacao", "")).strip()[:200],
+               "paragrafos": _lst(d.get("paragrafos"), 5, 1200),
+               "despedida": str(d.get("despedida", "Atenciosamente,")).strip()[:60] or "Atenciosamente,"}
+        texto = "\n\n".join([doc["saudacao"], *doc["paragrafos"], doc["despedida"] + "\n" + doc["nome"] + "\n" + contato])
+        return doc, texto.strip()
+    exps = []
+    for e in (d.get("experiencias") or [])[:6]:
+        if isinstance(e, dict):
+            exps.append({"cargo": str(e.get("cargo", "")).strip()[:120], "empresa": str(e.get("empresa", "")).strip()[:120],
+                         "periodo": str(e.get("periodo", "")).strip()[:60], "topicos": _lst(e.get("topicos"), 6, 300)})
+    form = [{"curso": str(f.get("curso", "")).strip()[:150], "instituicao": str(f.get("instituicao", "")).strip()[:150],
+             "conclusao": str(f.get("conclusao", "")).strip()[:40]} for f in (d.get("formacao") or [])[:5] if isinstance(f, dict)]
+    doc = {**base, "objetivo": str(d.get("objetivo", "")).strip()[:160], "resumo": str(d.get("resumo", "")).strip()[:900],
+           "experiencias": exps, "formacao": form, "habilidades": _lst(d.get("habilidades"), 14, 120),
+           "idiomas": _lst(d.get("idiomas"), 5, 80), "certificacoes": _lst(d.get("certificacoes"), 8, 160)}
+    linhas = [doc["nome"].upper(), contato, ""]
+    if doc["objetivo"]:
+        linhas += ["OBJETIVO", doc["objetivo"], ""]
+    if doc["resumo"]:
+        linhas += ["RESUMO PROFISSIONAL", doc["resumo"], ""]
+    if exps:
+        linhas.append("EXPERIÊNCIA PROFISSIONAL")
+        for e in exps:
+            linhas.append(f"{e['cargo']} — {e['empresa']} ({e['periodo']})")
+            linhas += [f"• {t}" for t in e["topicos"]]
+            linhas.append("")
+    if form:
+        linhas.append("FORMAÇÃO ACADÊMICA")
+        linhas += [f"• {f['curso']} — {f['instituicao']}" + (f" ({f['conclusao']})" if f["conclusao"] else "") for f in form]
+        linhas.append("")
+    if doc["habilidades"] or doc["idiomas"] or doc["certificacoes"]:
+        linhas.append("HABILIDADES E IDIOMAS")
+        if doc["habilidades"]:
+            linhas.append("• " + " · ".join(doc["habilidades"]))
+        if doc["certificacoes"]:
+            linhas.append("• Certificações: " + " · ".join(doc["certificacoes"]))
+        if doc["idiomas"]:
+            linhas.append("• Idiomas: " + " · ".join(doc["idiomas"]))
+    return doc, "\n".join(linhas).strip()
 
 
 @https_fn.on_call(region=REGIAO, memory=options.MemoryOption.MB_512, timeout_sec=180, secrets=[ANTHROPIC_KEY])
@@ -423,15 +512,22 @@ def gerar_material(req: https_fn.CallableRequest):
     prompt = (f"{PROMPTS_MATERIAL[tipo]}\n\nCURRÍCULO:\n{perfil['curriculo']}\n\n"
               f"VAGA: {vaga.get('cargo', '')} — {vaga.get('empresa', '')} — {vaga.get('local', '')}\n"
               f"ANÚNCIO:\n{(vaga.get('desc') or '')[:3500]}")
+    prompt = f"{REGRAS_VERDADE}\n\n{prompt}"
+    doc = None
     try:
-        saida, quem = gerar_texto(perfil, prompt, temperatura=0.5)
-        saida = saida.strip()
+        if tipo in ("curriculo", "carta"):
+            bruto, quem = gerar_texto(perfil, prompt, json_saida=True, temperatura=0.4)
+            doc, saida = limpar_doc(tipo, json.loads(bruto[bruto.find("{"):bruto.rfind("}") + 1]))
+        else:
+            saida, quem = gerar_texto(perfil, prompt, temperatura=0.5)
+            saida = saida.strip()
     except Exception as erro:
         print(f"gerar_material falhou: {erro}")
         raise https_fn.HttpsError(https_fn.FunctionsErrorCode.UNAVAILABLE, "A IA não respondeu. Tente de novo.")
     db.document(f"usuarios/{req.auth.uid}/materiais/{vaga_id}_{tipo}").set(
-        {"texto": saida, "tipo": tipo, "vaga": vaga_id, "ia": quem, "criado_em": firestore.SERVER_TIMESTAMP})
-    return {"texto": saida, "ia": quem}
+        {"texto": saida, "doc": doc, "tipo": tipo, "vaga": vaga_id, "empresa": vaga.get("empresa", ""),
+         "ia": quem, "criado_em": firestore.SERVER_TIMESTAMP})
+    return {"texto": saida, "doc": doc, "ia": quem, "empresa": vaga.get("empresa", "")}
 
 
 # ---------------------------------------------------------------------------

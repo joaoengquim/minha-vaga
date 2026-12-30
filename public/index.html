@@ -370,7 +370,10 @@ textarea{width:100%;min-height:90px;border:1.5px solid var(--line);border-radius
 .mats{display:flex;gap:8px;flex-wrap:wrap}
 .mats button{border:1.5px solid var(--line);background:#fff;border-radius:12px;min-height:44px;padding:0 14px;font-weight:700;font-size:14px}
 .mats button[aria-pressed=true]{background:var(--olive);color:var(--ivory);border-color:var(--olive)}
-.matout{margin-top:10px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;white-space:pre-wrap;font-size:14px;max-height:420px;overflow:auto}
+.matout{margin-top:10px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px 16px;font-size:14px;line-height:1.55;max-height:460px;overflow:auto}
+.matout h4{font:600 15px Sora,sans-serif;color:var(--olive);margin:14px 0 6px}.matout h4:first-child{margin-top:0}
+.matout p{margin:0 0 8px}.matout ol,.matout ul{margin:0 0 8px;padding-left:20px}.matout li{margin-bottom:6px}
+.matout hr{border:0;border-top:1px solid var(--line);margin:12px 0}
 .matout:empty{display:none}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--ivory);padding:12px 16px;border-radius:14px;z-index:60;max-width:min(92vw,480px);box-shadow:0 10px 30px rgba(0,0,0,.25);font-size:15px}
 .toast[hidden]{display:none}
@@ -701,7 +704,9 @@ function openJob(id){
     <div class="sec"><h3>${ia ? 'Dicas da IA para esta candidatura' : 'Dicas para esta candidatura'}</h3><ol class="tips">${dicas.map(t => `<li>${esc(t)}</li>`).join('')}</ol>
       <p class="small">${ia ? '' : LIVE ? 'A análise da IA aparece aqui alguns minutos depois que a vaga é coletada.' : 'Na demo as dicas saem de regras simples; na versão online, a IA escreve dicas sob medida.'}</p></div>
     <div class="sec"><h3>Preparar candidatura</h3><div class="mats">${MATS.map(([k,l]) => `<button data-mat="${k}" aria-pressed="false">${l}</button>`).join('')}</div>
-      <div class="matout" id="matOut" aria-live="polite"></div><div class="da" id="matActs" hidden style="margin-top:8px"><button class="btn ghost" id="matCopy">Copiar texto</button></div></div>
+      <div class="matout" id="matOut" aria-live="polite"></div>
+      <div class="da" id="matActs" hidden style="margin-top:8px"><button class="btn dark" id="matPdf">Baixar PDF</button><button class="btn dark" id="matDocx">Baixar Word (.docx)</button><button class="btn ghost" id="matCopy">Copiar texto</button><button class="btn ghost" id="matNew">Gerar nova versão</button></div>
+      <p class="small" id="matNote" hidden style="margin-top:6px">Arquivo pronto para robôs de recrutamento (ATS): uma coluna, sem foto, fonte padrão, margens de 2 cm e títulos em azul-marinho. Confira o texto antes de enviar.</p></div>
     ${g.length ? `<div class="sec"><h3>Pedido no anúncio e ausente no currículo</h3><div class="gap">${g.map(x => `<span>${esc(x)}</span>`).join('')}</div></div>` : ''}
     ${st === 'cand' && S.dt && S.dt[id] ? `<p class="small">Candidatou-se em ${fdate(S.dt[id])} (há ${diasDesde(S.dt[id])} dias).</p>` : ''}
     <div class="sec"><h3>Etapa</h3><div class="status">${ST_ALL.map(([k,l]) => `<button data-st="${k}" aria-pressed="${st === k}">${l}</button>`).join('')}</div></div>
@@ -711,22 +716,134 @@ function openJob(id){
   $('drawer').classList.add('on'); $('scrim').classList.add('on'); $('drawer').setAttribute('aria-hidden','false');
   setTimeout(() => $('dClose')?.focus(), 50);
 }
-async function abrirMaterial(tipo, btn){
+let MATCUR = null;
+const plano = t => String(t || '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/^#{1,6}\s+/gm, '').replace(/^\s*([-*_]\s*){3,}$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
+function md(t){
+  const out = []; let lista = null;
+  const fecha = () => { if (lista) { out.push(`</${lista}>`); lista = null; } };
+  const inl = x => x.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<i>$2</i>');
+  for (const l0 of esc(t).split('\n')) {
+    const l = l0.trim();
+    let m;
+    if (!l) { fecha(); continue; }
+    if ((m = l.match(/^#{1,6}\s+(.*)$/))) { fecha(); out.push(`<h4>${inl(m[1])}</h4>`); }
+    else if (/^([-*_]\s*){3,}$/.test(l)) { fecha(); out.push('<hr>'); }
+    else if ((m = l.match(/^\d+[.)]\s+(.*)$/))) { if (lista !== 'ol') { fecha(); out.push('<ol>'); lista = 'ol'; } out.push(`<li>${inl(m[1])}</li>`); }
+    else if ((m = l.match(/^[-*•]\s+(.*)$/))) { if (lista !== 'ul') { fecha(); out.push('<ul>'); lista = 'ul'; } out.push(`<li>${inl(m[1])}</li>`); }
+    else { fecha(); out.push(`<p>${inl(l)}</p>`); }
+  }
+  fecha(); return out.join('');
+}
+async function abrirMaterial(tipo, btn, novo){
   const id = openId, out = $('matOut');
-  document.querySelectorAll('[data-mat]').forEach(b => b.setAttribute('aria-pressed', b === btn));
-  $('matActs').hidden = true;
+  document.querySelectorAll('[data-mat]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mat === tipo));
+  $('matActs').hidden = true; $('matNote').hidden = true; MATCUR = null;
   if (!LIVE) { out.textContent = 'Disponível na versão online do Minha Vaga: lá a IA escreve este texto usando o currículo dela e o anúncio da vaga.'; return; }
   MAT[id] = MAT[id] || {};
-  if (!MAT[id][tipo]) {
-    try { const d = await db.doc(`usuarios/${uid}/materiais/${id}_${tipo}`).get(); if (d.exists) MAT[id][tipo] = d.data().texto; } catch (e) {}
+  if (!MAT[id][tipo] && !novo) {
+    try { const d = await db.doc(`usuarios/${uid}/materiais/${id}_${tipo}`).get(); if (d.exists) MAT[id][tipo] = d.data(); } catch (e) {}
   }
-  if (!MAT[id][tipo]) {
-    out.textContent = 'A IA está escrevendo… leva uns 20 segundos.';
-    try { const r = await fns.httpsCallable('gerar_material')({vagaId: id, tipo}); MAT[id][tipo] = r.data.texto; }
+  if (!MAT[id][tipo] || novo) {
+    out.textContent = 'A IA está escrevendo… leva uns 30 segundos.';
+    try { MAT[id][tipo] = (await fns.httpsCallable('gerar_material', {timeout: 180000})({vagaId: id, tipo})).data; }
     catch (e) { if (openId === id) out.textContent = 'Não deu certo: ' + (e.message || e) + ' Tente de novo.'; return; }
   }
   if (openId !== id) return;
-  out.textContent = MAT[id][tipo]; $('matActs').hidden = false;
+  const m = MAT[id][tipo];
+  out.innerHTML = md(m.texto); MATCUR = {id, tipo, m};
+  const arq = tipo !== 'entrevista';
+  $('matPdf').hidden = $('matDocx').hidden = !arq; $('matNote').hidden = !arq; $('matActs').hidden = false;
+}
+
+/* ---------- exportar PDF e Word (formato ATS) ---------- */
+const AZUL = '1F3A5F';
+const LIBS = {
+  pdf: ['https://cdn.jsdelivr.net/npm/pdfmake@0.2.10/build/pdfmake.min.js', 'https://cdn.jsdelivr.net/npm/pdfmake@0.2.10/build/vfs_fonts.js'],
+  docx: ['https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js']
+};
+const carregado = {};
+async function lib(k){ if (!carregado[k]) { for (const u of LIBS[k]) await load(u); carregado[k] = true; } }
+function blocos(tipo, doc, texto){
+  const B = [], contato = d => [d.cidade, d.telefone, d.email].filter(Boolean).join(' · ');
+  if (doc && tipo === 'curriculo') {
+    B.push({k:'nome', s: doc.nome}, {k:'contato', s: contato(doc), link: doc.linkedin});
+    if (doc.objetivo) B.push({k:'h', s:'Objetivo'}, {k:'p', s: doc.objetivo});
+    if (doc.resumo) B.push({k:'h', s:'Resumo profissional'}, {k:'p', s: doc.resumo});
+    if ((doc.experiencias || []).length) {
+      B.push({k:'h', s:'Experiência profissional'});
+      for (const e of doc.experiencias) { B.push({k:'sub', s: e.cargo + (e.empresa ? ' — ' + e.empresa : ''), r: e.periodo}); for (const t of e.topicos || []) B.push({k:'li', s: t}); }
+    }
+    if ((doc.formacao || []).length) {
+      B.push({k:'h', s:'Formação acadêmica'});
+      for (const f of doc.formacao) B.push({k:'li', s: f.curso + (f.instituicao ? ' — ' + f.instituicao : '') + (f.conclusao ? ' (' + f.conclusao + ')' : '')});
+    }
+    const hab = doc.habilidades || [], cert = doc.certificacoes || [], idi = doc.idiomas || [];
+    if (hab.length || cert.length || idi.length) {
+      B.push({k:'h', s:'Habilidades e idiomas'});
+      if (hab.length) B.push({k:'li', s: hab.join(' · ')});
+      if (cert.length) B.push({k:'li', s: 'Certificações: ' + cert.join(' · ')});
+      if (idi.length) B.push({k:'li', s: 'Idiomas: ' + idi.join(' · ')});
+    }
+  } else if (doc && tipo === 'carta') {
+    const data = new Date().toLocaleDateString('pt-BR', {day:'numeric', month:'long', year:'numeric'});
+    B.push({k:'nome', s: doc.nome}, {k:'contato', s: contato(doc), link: doc.linkedin}, {k:'gap'});
+    B.push({k:'p', s: (doc.cidade ? doc.cidade.split('/')[0] + ', ' : '') + data}, {k:'gap'}, {k:'p', s: doc.saudacao});
+    for (const t of doc.paragrafos || []) B.push({k:'p', s: t});
+    B.push({k:'gap'}, {k:'p', s: doc.despedida}, {k:'p', s: doc.nome, b: true});
+  } else {
+    let primeiro = true;
+    for (const l0 of plano(texto).split('\n')) {
+      const l = l0.trim(); if (!l) continue;
+      if (primeiro) { B.push({k:'nome', s: l}); primeiro = false; continue; }
+      if (/^[•\-–*]\s*/.test(l)) B.push({k:'li', s: l.replace(/^[•\-–*]\s*/, '')});
+      else if (l.length > 3 && l === l.toUpperCase() && /[A-ZÀ-Ý]/.test(l)) B.push({k:'h', s: l.charAt(0) + l.slice(1).toLowerCase()});
+      else B.push({k:'p', s: l});
+    }
+  }
+  return B.filter(b => b.k === 'gap' || (b.s && String(b.s).trim()));
+}
+function nomeArquivo(tipo, m, ext){
+  const base = (tipo === 'carta' ? 'Carta de apresentacao' : 'Curriculo') + ' - ' + ((m.doc && m.doc.nome) || P.nomeCompleto || 'Candidata') + (m.empresa ? ' - ' + m.empresa : '');
+  return base.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9 ._-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 90) + '.' + ext;
+}
+const url = l => /^https?:\/\//i.test(l) ? l : 'https://' + l;
+async function baixarPdf(){
+  const {tipo, m} = MATCUR; await lib('pdf');
+  const content = [];
+  for (const b of blocos(tipo, m.doc, m.texto)) {
+    if (b.k === 'nome') content.push({text: b.s, fontSize: 16, bold: true, color: '#' + AZUL, margin: [0, 0, 0, 2]});
+    else if (b.k === 'contato') content.push({text: b.link ? [b.s + ' · ', {text: b.link, link: url(b.link), color: '#' + AZUL}] : b.s, fontSize: 10, color: '#333333', margin: [0, 0, 0, 4]});
+    else if (b.k === 'h') content.push({text: b.s.toUpperCase(), fontSize: 14, bold: true, color: '#' + AZUL, margin: [0, 10, 0, 1]}, {canvas: [{type: 'line', x1: 0, y1: 0, x2: 481, y2: 0, lineWidth: 0.6, lineColor: '#BBBBBB'}], margin: [0, 0, 0, 4]});
+    else if (b.k === 'sub') content.push({text: [{text: b.s, bold: true}, b.r ? {text: '  |  ' + b.r, color: '#444444'} : ''], margin: [0, 4, 0, 2]});
+    else if (b.k === 'li') { const last = content[content.length - 1]; if (last && last.ul) last.ul.push(b.s); else content.push({ul: [b.s], margin: [0, 0, 0, 2]}); }
+    else if (b.k === 'gap') content.push({text: ' ', margin: [0, 2, 0, 2]});
+    else content.push({text: b.s, bold: !!b.b, margin: [0, 0, 0, 6]});
+  }
+  pdfMake.createPdf({pageSize: 'A4', pageMargins: [57, 57, 57, 57], content,
+    defaultStyle: {font: 'Roboto', fontSize: 10.5, lineHeight: 1.15, color: '#222222'},
+    info: {title: nomeArquivo(tipo, m, 'pdf').replace(/\.pdf$/, '')}}).download(nomeArquivo(tipo, m, 'pdf'));
+}
+async function baixarDocx(){
+  const {tipo, m} = MATCUR; await lib('docx');
+  const {Document, Packer, Paragraph, TextRun, ExternalHyperlink, BorderStyle} = window.docx;
+  const ch = [];
+  for (const b of blocos(tipo, m.doc, m.texto)) {
+    if (b.k === 'nome') ch.push(new Paragraph({children: [new TextRun({text: b.s, bold: true, size: 32, color: AZUL})], spacing: {after: 40}}));
+    else if (b.k === 'contato') ch.push(new Paragraph({children: [new TextRun({text: b.s + (b.link ? ' · ' : ''), size: 20, color: '333333'}),
+      ...(b.link ? [new ExternalHyperlink({link: url(b.link), children: [new TextRun({text: b.link, size: 20, color: AZUL, underline: {}})]})] : [])], spacing: {after: 80}}));
+    else if (b.k === 'h') ch.push(new Paragraph({children: [new TextRun({text: b.s.toUpperCase(), bold: true, size: 28, color: AZUL})], spacing: {before: 200, after: 80},
+      border: {bottom: {style: BorderStyle.SINGLE, size: 4, color: 'BBBBBB', space: 2}}}));
+    else if (b.k === 'sub') ch.push(new Paragraph({children: [new TextRun({text: b.s, bold: true}), ...(b.r ? [new TextRun({text: '  |  ' + b.r, color: '444444'})] : [])], spacing: {before: 80, after: 40}}));
+    else if (b.k === 'li') ch.push(new Paragraph({children: [new TextRun(b.s)], bullet: {level: 0}, spacing: {after: 40}}));
+    else if (b.k === 'gap') ch.push(new Paragraph({children: [new TextRun('')]}));
+    else ch.push(new Paragraph({children: [new TextRun({text: b.s, bold: !!b.b})], spacing: {after: 120}}));
+  }
+  const d = new Document({creator: 'Minha Vaga', title: nomeArquivo(tipo, m, 'docx').replace(/\.docx$/, ''),
+    styles: {default: {document: {run: {font: 'Calibri', size: 21, color: '222222'}, paragraph: {spacing: {line: 276}}}}},
+    sections: [{properties: {page: {margin: {top: 1134, right: 1134, bottom: 1134, left: 1134}}}, children: ch}]});
+  const blob = await Packer.toBlob(d), a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = nomeArquivo(tipo, m, 'docx'); document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
 }
 function closeJob(){ openId = null; $('drawer').classList.remove('on'); $('scrim').classList.remove('on'); $('drawer').setAttribute('aria-hidden','true'); }
 
@@ -766,7 +883,10 @@ document.addEventListener('click', e => {
   const t = e.target.closest('.tab'); if (t) { location.hash = t.dataset.v; return; }
   if (e.target.id === 'dClose' || e.target.id === 'scrim') closeJob();
   const mt = e.target.closest('[data-mat]'); if (mt && openId) { abrirMaterial(mt.dataset.mat, mt); return; }
-  if (e.target.id === 'matCopy') { navigator.clipboard?.writeText($('matOut').textContent).then(() => e.target.textContent = 'Copiado', () => e.target.textContent = 'Não deu para copiar'); return; }
+  if (e.target.id === 'matPdf' && MATCUR) { const t = e.target; t.disabled = true; baixarPdf().catch(er => toast('Não deu para gerar o PDF: ' + er.message)).finally(() => t.disabled = false); return; }
+  if (e.target.id === 'matDocx' && MATCUR) { const t = e.target; t.disabled = true; baixarDocx().catch(er => toast('Não deu para gerar o Word: ' + er.message)).finally(() => t.disabled = false); return; }
+  if (e.target.id === 'matNew' && MATCUR) { abrirMaterial(MATCUR.tipo, null, true); return; }
+  if (e.target.id === 'matCopy') { navigator.clipboard?.writeText(MATCUR ? plano(MATCUR.m.texto) : $('matOut').textContent).then(() => e.target.textContent = 'Copiado', () => e.target.textContent = 'Não deu para copiar'); return; }
   if (e.target.id === 'cvSave') { salvarPerfil({curriculo: $('pCurriculo').value.trim()}, 'cvMsg'); return; }
   if (e.target.id === 'pushBtn') { ativarAvisos(); return; }
   if (e.target.id === 'sgSkip') { renderSug(null); return; }
