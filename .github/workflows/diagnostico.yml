@@ -6,6 +6,9 @@ on:
       limpar:
         description: "Apagar as vagas fora da área (1 = sim)"
         default: "0"
+      reanalisar:
+        description: "Refazer a análise da melhor vaga de cada conta (1 = sim)"
+        default: "0"
 jobs:
   diag:
     runs-on: ubuntu-latest
@@ -21,4 +24,5 @@ jobs:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
           GOOGLE_CLOUD_PROJECT: minha-vaga-77daa
           LIMPAR: ${{ inputs.limpar }}
+          REANALISAR: ${{ inputs.reanalisar }}
         run: python .github/scripts/diag_local.py

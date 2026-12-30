@@ -30,3 +30,7 @@ for i, (email, _) in enumerate(main.contas_ativas(db), 1):
           f"coleta: {(conta.get('coleta') or {}).get('vagas')} novas, fora_da_area={(conta.get('coleta') or {}).get('fora_da_area')}")
     if limpar:
         main.limpar_fora_da_area(db, {email: perfil})
+    if os.environ.get("REANALISAR") == "1":
+        for doc in db.collection(f"contas/{email}/vagas").order_by("nota", direction=firestore.Query.DESCENDING).limit(1).stream():
+            doc.reference.update({"ia": firestore.DELETE_FIELD, "ia_por": firestore.DELETE_FIELD})
+            print(f"conta {i}: 1 vaga marcada para nova análise")
