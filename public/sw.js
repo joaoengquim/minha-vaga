@@ -9,7 +9,7 @@ if (cfg && cfg.apiKey) {
   firebase.messaging(); // avisos com "notification" são exibidos automaticamente
 }
 
-const CACHE = 'minhavaga-v1';
+const CACHE = 'minhavaga-v2';
 const BASE = ['./', 'index.html', 'config.js', 'logo-branco.png', 'icone.png', 'icone-192.png'];
 
 self.addEventListener('install', e => {

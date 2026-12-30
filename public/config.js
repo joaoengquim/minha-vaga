@@ -3,7 +3,7 @@
 // e guarda o andamento só neste navegador.
 // Para usar com o Firebase, cole aqui o objeto de configuração do seu projeto
 // (Console do Firebase > Configurações do projeto > Seus apps > App da Web).
-window.MINHA_VAGA_CONFIG = {
+self.MINHA_VAGA_CONFIG = {
   firebase: {
     apiKey: "AIzaSyAHW1c9MEStExdleUcg85mQXpTVoBSZ3kQ",
     authDomain: "minha-vaga-77daa.firebaseapp.com",

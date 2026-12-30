@@ -281,7 +281,7 @@ def coletar_vagas(event: scheduler_fn.ScheduledEvent) -> None:
     fila, perfis = [], {}
     for email, _ in contas_ativas(db):
         perfil = get_perfil(db, email)
-        if not perfil.get("cargos") or not perfil.get("cidade"):
+        if perfil.get("pausado") or not perfil.get("cargos") or not perfil.get("cidade"):
             continue
         perfis[email] = perfil
         fila += [(email, c, perfil["cidade"], False) for c in perfil["cargos"]]
@@ -506,7 +506,7 @@ def analisar_pendentes(event: scheduler_fn.ScheduledEvent) -> None:
     feitas = 0
     for email, _ in contas_ativas(db):
         perfil = get_perfil(db, email)
-        if not perfil.get("curriculo"):
+        if perfil.get("pausado") or not perfil.get("curriculo"):
             continue
         for doc in db.collection(f"contas/{email}/vagas").order_by("nota", direction=firestore.Query.DESCENDING).limit(300).stream():
             if feitas >= 25:
@@ -769,8 +769,9 @@ def importar_curriculo(req: https_fn.CallableRequest):
     if not texto_cv:
         raise https_fn.HttpsError(https_fn.FunctionsErrorCode.UNAVAILABLE, "Não encontrei texto no currículo.")
     db.document(f"perfis/{email}").set({"curriculo": texto_cv, "extraido": extraido, "arquivo": nome,
-                                        "curriculo_em": firestore.SERVER_TIMESTAMP, "cursos_sug": firestore.DELETE_FIELD},
-                                       merge=["curriculo", "extraido", "arquivo", "curriculo_em", "cursos_sug"])
+                                        "curriculo_em": firestore.SERVER_TIMESTAMP, "cursos_sug": firestore.DELETE_FIELD,
+                                        "pausado": firestore.DELETE_FIELD},
+                                       merge=["curriculo", "extraido", "arquivo", "curriculo_em", "cursos_sug", "pausado"])
     perfil.update({"curriculo": texto_cv})
     padrao = salvar_padrao(db, email, perfil, f"Currículo enviado ({nome})")
     return {"curriculo": texto_cv, **extraido, "padrao": padrao}
@@ -853,6 +854,29 @@ def sugerir_cursos(req: https_fn.CallableRequest):
     db.document(f"perfis/{email}").set({"cursos_sug": sug}, merge=True)
     sug["em"] = agora_br().isoformat()
     return sug
+
+
+# ---------------------------------------------------------------------------
+# Apagar os dados de uma conta (o acesso continua; a busca para até um novo currículo)
+# ---------------------------------------------------------------------------
+@https_fn.on_call(region=REGIAO, memory=options.MemoryOption.MB_512, timeout_sec=300)
+def apagar_dados(req: https_fn.CallableRequest):
+    email = alvo(req)
+    if str((req.data or {}).get("confirmacao", "")).strip().upper() != "APAGAR":
+        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.INVALID_ARGUMENT, "Digite APAGAR para confirmar.")
+    db = firestore.client()
+    conta = db.document(f"contas/{email}")
+    apagados = {}
+    for sub in ("vagas", "materiais", "curriculos"):
+        ref = conta.collection(sub)
+        apagados[sub] = sum(1 for _ in ref.select([]).stream())
+        db.recursive_delete(ref)
+    # o perfil volta ao zero, marcado como pausado: a coleta e a IA ignoram a conta até um novo currículo
+    db.document(f"perfis/{email}").set({"pausado": True, "pausado_em": firestore.SERVER_TIMESTAMP})
+    # na conta ficam só o nome, o papel, o acesso e as estatísticas de entrada
+    conta.update({k: firestore.DELETE_FIELD for k in ("st", "notes", "cur", "dt", "hist", "tokens", "coleta")})
+    print(f"Dados apagados de {email} por {req.auth.token.get('email')}: {apagados}")
+    return {"ok": True, "apagados": apagados}
 
 
 PROMPT_CERTIFICADO = """Este é um certificado ou declaração de conclusão de curso. Leia e responda SOMENTE com um JSON válido:
