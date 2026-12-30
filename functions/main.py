@@ -468,10 +468,10 @@ def gerar_claude(partes, json_saida: bool = False, temperatura: float = 0.4, max
     return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
 
 
-def gerar_texto(perfil, partes, json_saida: bool = False, temperatura: float = 0.4):
+def gerar_texto(perfil, partes, json_saida: bool = False, temperatura: float = 0.4, max_tokens: int = 6000):
     """Usa o Claude; se ele não responder, usa o Gemini. Devolve (texto, quem_gerou)."""
     try:
-        return gerar_claude(partes, json_saida, temperatura), "claude"
+        return gerar_claude(partes, json_saida, temperatura, max_tokens), "claude"
     except Exception as erro:
         print(f"Claude indisponível ({erro}); usando Gemini.")
         return gerar(perfil, partes, json_saida, temperatura), "gemini"
@@ -642,8 +642,9 @@ def _lst(v, n=20, tam=300):
     return [str(x).strip()[:tam] for x in (v or []) if str(x).strip()][:n]
 
 
-def limpar_doc(tipo, d):
-    """Valida o JSON da IA e devolve (doc, texto simples)."""
+def limpar_doc(tipo, d, completo: bool = False):
+    """Valida o JSON da IA e devolve (doc, texto simples). completo=True (currículo padrão) não corta listas."""
+    L = (30, 12, 15, 40, 12, 40) if completo else (6, 6, 5, 14, 5, 8)
     base = {k: str(d.get(k, "")).strip()[:160] for k in ("nome", "cidade", "telefone", "email", "linkedin")}
     contato = " · ".join(x for x in (base["cidade"], base["telefone"], base["email"], base["linkedin"]) if x)
     if tipo == "carta":
@@ -653,15 +654,15 @@ def limpar_doc(tipo, d):
         texto = "\n\n".join([doc["saudacao"], *doc["paragrafos"], doc["despedida"] + "\n" + doc["nome"] + "\n" + contato])
         return doc, texto.strip()
     exps = []
-    for e in (d.get("experiencias") or [])[:6]:
+    for e in (d.get("experiencias") or [])[:L[0]]:
         if isinstance(e, dict):
             exps.append({"cargo": str(e.get("cargo", "")).strip()[:120], "empresa": str(e.get("empresa", "")).strip()[:120],
-                         "periodo": str(e.get("periodo", "")).strip()[:60], "topicos": _lst(e.get("topicos"), 6, 300)})
+                         "periodo": str(e.get("periodo", "")).strip()[:60], "topicos": _lst(e.get("topicos"), L[1], 300)})
     form = [{"curso": str(f.get("curso", "")).strip()[:150], "instituicao": str(f.get("instituicao", "")).strip()[:150],
-             "conclusao": str(f.get("conclusao", "")).strip()[:40]} for f in (d.get("formacao") or [])[:5] if isinstance(f, dict)]
-    doc = {**base, "objetivo": str(d.get("objetivo", "")).strip()[:160], "resumo": str(d.get("resumo", "")).strip()[:900],
-           "experiencias": exps, "formacao": form, "habilidades": _lst(d.get("habilidades"), 14, 120),
-           "idiomas": _lst(d.get("idiomas"), 5, 80), "certificacoes": _lst(d.get("certificacoes"), 8, 160)}
+             "conclusao": str(f.get("conclusao", "")).strip()[:40]} for f in (d.get("formacao") or [])[:L[2]] if isinstance(f, dict)]
+    doc = {**base, "objetivo": str(d.get("objetivo", "")).strip()[:160], "resumo": str(d.get("resumo", "")).strip()[:1500 if completo else 900],
+           "experiencias": exps, "formacao": form, "habilidades": _lst(d.get("habilidades"), L[3], 120),
+           "idiomas": _lst(d.get("idiomas"), L[4], 80), "certificacoes": _lst(d.get("certificacoes"), L[5], 200)}
     linhas = [doc["nome"].upper(), contato, ""]
     if doc["objetivo"]:
         linhas += ["OBJETIVO", doc["objetivo"], ""]
@@ -752,7 +753,10 @@ Responda SOMENTE com um JSON válido no mesmo formato de um currículo sob medid
   "experiencias": [{{"cargo": "", "empresa": "", "periodo": "", "topicos": []}}],
   "formacao": [{{"curso": "", "instituicao": "", "conclusao": ""}}],
   "habilidades": [], "idiomas": [], "certificacoes": []}}
-Ordem cronológica inversa, tópicos começando com verbo de ação, tudo em UMA página A4.
+Esta é a versão COMPLETA: inclua TODAS as experiências (inclusive estágios e as mais antigas), TODAS as formações
+(graduação, pós, MBA, mestrado, técnicos) e TODOS os cursos e certificações do currículo, sem resumir nem cortar nada.
+Mantenha todos os tópicos de cada experiência, só padronizando a escrita (verbo de ação no início).
+Ordem cronológica inversa. Não limite o tamanho: pode ter mais de uma página.
 Inclua em "certificacoes" todos os cursos e certificações do currículo."""
 
 
@@ -797,8 +801,9 @@ def salvar_padrao(db, email, perfil, motivo: str, cv_texto: str = None):
     """Monta o currículo padrão estruturado e guarda uma versão no histórico."""
     try:
         bruto, quem = gerar_texto(perfil, f"{REGRAS_VERDADE}\n\n{PROMPT_PADRAO.format(cargos=', '.join(perfil.get('cargos') or []) or 'os da experiência dela')}"
-                                         f"\n\nCURRÍCULO:\n{cv_texto or cv_completo(perfil)}", json_saida=True, temperatura=0.3)
-        doc, txt = limpar_doc("curriculo", ler_json(bruto))
+                                         f"\n\nCURRÍCULO:\n{cv_texto or cv_completo(perfil)}", json_saida=True, temperatura=0.2,
+                                         max_tokens=16000)
+        doc, txt = limpar_doc("curriculo", ler_json(bruto), completo=True)
     except Exception as erro:
         print(f"Currículo padrão não montado: {erro}")
         return None
@@ -806,6 +811,19 @@ def salvar_padrao(db, email, perfil, motivo: str, cv_texto: str = None):
     db.collection(f"contas/{email}/curriculos").add({"doc": doc, "texto": txt, "motivo": motivo, "ia": quem,
                                                      "criado_em": firestore.SERVER_TIMESTAMP})
     return {"doc": doc, "texto": txt}
+
+
+@https_fn.on_call(region=REGIAO, memory=options.MemoryOption.MB_512, timeout_sec=300, secrets=[ANTHROPIC_KEY])
+def refazer_padrao(req: https_fn.CallableRequest):
+    email = alvo(req)
+    db = firestore.client()
+    perfil = get_perfil(db, email)
+    if not str(perfil.get("curriculo", "")).strip():
+        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.FAILED_PRECONDITION, "Envie o currículo no Perfil primeiro.")
+    r = salvar_padrao(db, email, perfil, "Refeito com todas as informações do currículo", cv_completo(perfil))
+    if not r:
+        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.UNAVAILABLE, "A IA não conseguiu montar agora. Tente de novo.")
+    return r
 
 
 @https_fn.on_call(region=REGIAO, memory=options.MemoryOption.GB_1, timeout_sec=300, secrets=[ANTHROPIC_KEY])
@@ -999,7 +1017,7 @@ def registrar_certificado(req: https_fn.CallableRequest):
         padrao = dict(padrao)
         lista = [x for x in padrao.get("certificacoes") or [] if normalizar(cert["curso"]) not in normalizar(x)]
         padrao["certificacoes"] = (lista + [linha])[-10:]
-        doc, txt = limpar_doc("curriculo", padrao)
+        doc, txt = limpar_doc("curriculo", padrao, completo=True)
         db.document(f"perfis/{email}").set({"padrao_doc": doc, "padrao_texto": txt, "padrao_em": firestore.SERVER_TIMESTAMP}, merge=True)
         db.collection(f"contas/{email}/curriculos").add({"doc": doc, "texto": txt, "motivo": f"Curso concluído: {cert['curso']}",
                                                          "criado_em": firestore.SERVER_TIMESTAMP})

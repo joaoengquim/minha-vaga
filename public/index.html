@@ -444,7 +444,7 @@ dialog.dlg::backdrop{background:rgba(38,41,46,.5)}
       <div class="cvprev fold" data-fold="padrao">
         <h2 style="font-size:22px;font-weight:600;margin:0">Currículo padrão</h2>
         <p class="small" id="cvPadInfo" style="margin:4px 0 0"></p>
-        <div class="da" style="margin-top:12px"><button class="btn dark" id="padPdf">Baixar PDF</button><button class="btn dark" id="padDocx">Baixar Word (.docx)</button><button class="btn ghost" id="padNovo">Enviar novo currículo</button></div>
+        <div class="da" style="margin-top:12px"><button class="btn dark" id="padPdf">Baixar PDF</button><button class="btn dark" id="padDocx">Baixar Word (.docx)</button><button class="btn ghost" id="padRefazer">Refazer com tudo do currículo</button><button class="btn ghost" id="padNovo">Enviar novo currículo</button></div><p class="pmsg" id="padMsg" role="status"></p>
         <div class="matout" id="padOut"></div>
       </div>
       <div class="side">
@@ -879,6 +879,7 @@ function renderCurriculo(){
   $('cvPadInfo').textContent = txt ? (PERFIL.padrao_em ? 'Atualizado em ' + quando(PERFIL.padrao_em) + '. ' : '') + 'Formato pronto para robôs de recrutamento (ATS).' : '';
   $('padOut').innerHTML = txt ? md(txt) : `<p>${LIVE ? 'Envie seu currículo na aba Perfil: a IA monta aqui o currículo padrão, pronto para baixar em PDF ou Word.' : 'Na versão online, o currículo padrão montado pela IA aparece aqui, pronto para baixar em PDF ou Word.'}</p>`;
   $('padPdf').hidden = $('padDocx').hidden = !txt;
+  $('padRefazer').hidden = !(LIVE && PERFIL.curriculo);
   const certs = PERFIL.certificados || [];
   $('certList').innerHTML = certs.length ? certs.map(c => `<div class="it cert"><i>✓</i><div><b>${esc(c.curso)}</b><span class="small">${esc([c.instituicao, c.carga_horaria, c.conclusao].filter(Boolean).join(' · '))}</span></div></div>`).join('')
     : '<p class="small">Ao marcar um curso como concluído na aba Cursos grátis, envie o certificado: ele entra aqui e numa nova versão do currículo.</p>';
@@ -899,6 +900,16 @@ async function carregarListasCV(){
       <div class="acts"><button data-vopen="${esc(c.vaga)}">Abrir vaga</button><button data-vpdf="${i}">PDF</button><button data-vdocx="${i}">Word</button></div></div>`).join('') : '<p class="small">Quando você gerar um currículo sob medida numa vaga, ele aparece aqui.</p>';
 }
 let HIST_CV = [], VERS_CV = [];
+async function refazerPadrao(){
+  const b = $('padRefazer'), m = t => $('padMsg').textContent = t;
+  b.disabled = true; m('Montando o currículo padrão com todas as experiências, formações e cursos… até 1 minuto.');
+  try {
+    const r = (await chamar('refazer_padrao', {}, 300000)).data;
+    PERFIL.padrao_doc = r.doc; PERFIL.padrao_texto = r.texto; PERFIL.padrao_em = new Date();
+    LISTAS_CV = false; await carregarListasCV(); m('Pronto: currículo padrão refeito com tudo. A versão anterior continua em Versões do currículo padrão.');
+  } catch (e) { m('Não deu certo: ' + (e.message || e)); }
+  finally { b.disabled = false; }
+}
 
 /* ---------- área Admin (só master) ---------- */
 let ADM = [];
@@ -1189,6 +1200,7 @@ document.addEventListener('click', e => {
   const mt = e.target.closest('[data-mat]'); if (mt && openId) { abrirMaterial(mt.dataset.mat, mt); return; }
   if (e.target.id === 'padPdf' || e.target.id === 'padDocx') { const m = {doc: PERFIL.padrao_doc, texto: PERFIL.padrao_texto || PERFIL.curriculo, empresa: ''}; (e.target.id === 'padPdf' ? baixarPdf : baixarDocx)('curriculo', m).catch(er => toast('Não deu para gerar: ' + er.message)); return; }
   if (e.target.id === 'padNovo') { location.hash = 'perfil'; return; }
+  if (e.target.id === 'padRefazer') { refazerPadrao(); return; }
   const hp = e.target.closest('[data-hpdf],[data-hdocx]'); if (hp) { const c = HIST_CV[+(hp.dataset.hpdf ?? hp.dataset.hdocx)]; (hp.dataset.hpdf !== undefined ? baixarPdf : baixarDocx)('curriculo', {doc: c.doc, texto: c.texto, empresa: ''}).catch(er => toast(er.message)); return; }
   const vp = e.target.closest('[data-vpdf],[data-vdocx]'); if (vp) { const c = VERS_CV[+(vp.dataset.vpdf ?? vp.dataset.vdocx)]; (vp.dataset.vpdf !== undefined ? baixarPdf : baixarDocx)('curriculo', c).catch(er => toast(er.message)); return; }
   const vo = e.target.closest('[data-vopen]'); if (vo) { location.hash = 'vaga-' + vo.dataset.vopen; return; }
