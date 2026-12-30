@@ -197,8 +197,10 @@ def local_ok(perfil, titulo, local, descricao="", flag_remoto=None) -> tuple[boo
     t, l, d = normalizar(titulo), normalizar(local), normalizar(descricao)[:1500]
     if cid and cid in l:
         return True, False
-    remota = bool(flag_remoto) or bool(REMOTO_RE.search(f"{t} {l}")) or bool(
-        re.search(r"100% remot|modelo remoto|vaga remota|trabalho remoto|home office", d))
+    # a marca de "remota" dos sites só vale quando a vaga não aponta uma cidade (Indeed e Glassdoor marcam errado)
+    generico = not l.strip() or bool(re.fullmatch(r"\s*(brasil|brazil|br|remoto|remote|anywhere)\s*", l))
+    remota = (bool(flag_remoto) and generico) or bool(REMOTO_RE.search(f"{t} {l}")) or bool(
+        re.search(r"100% remot|modelo remoto|vaga remota|trabalho remoto|totalmente remot", d))
     if remota and HIBRIDO_RE.search(f"{t} {l}"):
         remota = False
     if remota and perfil.get("remoto", True):
@@ -297,7 +299,7 @@ def limpar_fora_da_area(db, perfis):
             v = doc.to_dict() or {}
             if doc.id in acompanhadas:
                 continue
-            if not local_ok(perfil, v.get("cargo", ""), v.get("local", ""), v.get("desc", ""))[0]:
+            if not local_ok(perfil, v.get("cargo", ""), v.get("local", ""), v.get("desc", ""), v.get("remota"))[0]:
                 lote.delete(doc.reference); n += 1; apagadas += 1
                 if n >= 400:
                     lote.commit(); lote, n = db.batch(), 0
@@ -335,9 +337,7 @@ def coletar_vagas(event: scheduler_fn.ScheduledEvent) -> None:
         return
 
     cursor_ref = db.document("sistema/coleta")
-    if not (cursor_ref.get().to_dict() or {}).get("limpeza_local_v1"):
-        limpar_fora_da_area(db, perfis)
-        cursor_ref.set({"limpeza_local_v1": firestore.SERVER_TIMESTAMP}, merge=True)
+    limpar_fora_da_area(db, perfis)
     cursor = (cursor_ref.get().to_dict() or {}).get("proxima", 0) % len(fila)
     rodada = fila[cursor:cursor + BUSCAS_POR_RODADA]
     resumo = {}

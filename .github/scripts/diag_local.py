@@ -18,7 +18,7 @@ for i, (email, _) in enumerate(main.contas_ativas(db), 1):
     fora = []
     for doc in db.collection(f"contas/{email}/vagas").stream():
         v = doc.to_dict() or {}
-        ok, rem = main.local_ok(perfil, v.get("cargo", ""), v.get("local", ""), v.get("desc", ""))
+        ok, rem = main.local_ok(perfil, v.get("cargo", ""), v.get("local", ""), v.get("desc", ""), v.get("remota"))
         c["total"] += 1
         c["acompanhada" if doc.id in st else ("ok" if ok else "fora")] += 1
         if not ok and doc.id not in st:
