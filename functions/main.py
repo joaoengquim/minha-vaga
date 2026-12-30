@@ -5,6 +5,8 @@ Minha Vaga — funções do servidor (Cloud Functions for Firebase, Python)
 - analisar_vaga ........ a cada vaga nova, a IA (Gemini no Vertex AI) analisa o anúncio
                          e, se a nota for alta, manda aviso para o celular
 - analisar_pendentes ... de hora em hora, analisa as vagas que ficaram sem análise
+- importar_curriculo ... chamada pelo app: lê o currículo enviado (PDF, DOCX ou TXT), preenche
+                         o perfil e sugere áreas, cargos e palavras-chave
 - gerar_material ....... chamada pelo app: currículo sob medida, carta ou preparação
                          para entrevista de uma vaga
 - lembrar_followup ..... todo dia, avisa das candidaturas paradas há 7 dias ou mais
@@ -14,8 +16,12 @@ O perfil (cargos, cidade, palavras-chave, currículo) fica no documento config/p
 do Firestore e é editado na aba Perfil do app. Os valores abaixo são o ponto de partida.
 """
 
+import base64
 import hashlib
+import html
+import io
 import json
+import zipfile
 import re
 import time
 import unicodedata
@@ -202,7 +208,8 @@ def coletar_vagas(event: scheduler_fn.ScheduledEvent) -> None:
 # ---------------------------------------------------------------------------
 # IA
 # ---------------------------------------------------------------------------
-def gerar(perfil, prompt: str, json_saida: bool = False, temperatura: float = 0.4) -> str:
+def gerar(perfil, prompt, json_saida: bool = False, temperatura: float = 0.4) -> str:
+    """prompt pode ser um texto ou uma lista de partes (texto, arquivo)."""
     from google import genai
     from google.genai import types
 
@@ -381,6 +388,102 @@ def gerar_material(req: https_fn.CallableRequest):
     db.document(f"usuarios/{req.auth.uid}/materiais/{vaga_id}_{tipo}").set(
         {"texto": saida, "tipo": tipo, "vaga": vaga_id, "criado_em": firestore.SERVER_TIMESTAMP})
     return {"texto": saida}
+
+
+# ---------------------------------------------------------------------------
+# Currículo enviado pelo app
+# ---------------------------------------------------------------------------
+PROMPT_CURRICULO = """Você recebeu o currículo de uma pessoa que procura emprego no Brasil. Leia tudo e responda
+SOMENTE com um JSON válido, em português, neste formato:
+{
+  "nome": "nome completo",
+  "titulo": "profissão ou cargo principal, curto (ex.: Administradora)",
+  "cidade": "cidade e UF onde mora, no formato Cidade, UF",
+  "curriculo_texto": "o currículo inteiro em texto limpo, sem perder nenhuma informação (contato, resumo, cada experiência com empresa, cargo, datas e atividades, formação, cursos, habilidades), organizado em seções",
+  "resumo": "duas frases sobre o perfil profissional",
+  "areas": [{"area": "nome da área de vagas", "motivo": "por que combina, citando experiências reais"}],
+  "cargos": ["6 a 10 termos de busca de vagas, em minúsculas, no nível de experiência dela (ex.: assistente administrativo)"],
+  "palavras": {"palavra-chave que aparece em anúncios compatíveis, em minúsculas": peso de 2 a 10},
+  "penalidades": {"termo de título de vaga fora do nível ou da área (ex.: estágio, gerente)": peso de -30 a -5}
+}
+Regras: 2 a 4 áreas; 20 a 35 palavras-chave, com peso maior para as atividades centrais da experiência;
+8 a 15 penalidades. Não invente nada que não esteja no currículo."""
+
+
+def texto_docx(dados: bytes) -> str:
+    with zipfile.ZipFile(io.BytesIO(dados)) as z:
+        xml = z.read("word/document.xml").decode("utf-8", errors="replace")
+    xml = re.sub(r"</w:p>", "\n", xml)
+    xml = re.sub(r"<w:tab/>", "\t", xml)
+    return html.unescape(re.sub(r"<[^>]+>", "", xml)).strip()
+
+
+@https_fn.on_call(region=REGIAO, memory=options.MemoryOption.GB_1, timeout_sec=180)
+def importar_curriculo(req: https_fn.CallableRequest):
+    from google.genai import types
+
+    token = (req.auth.token if req.auth else {}) or {}
+    if str(token.get("email", "")).lower() not in ACESSO or not token.get("email_verified"):
+        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.PERMISSION_DENIED, "Sem acesso ao Minha Vaga.")
+    nome = str((req.data or {}).get("nome", "")).lower()
+    try:
+        dados = base64.b64decode((req.data or {}).get("dados", ""), validate=True)
+    except Exception:
+        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.INVALID_ARGUMENT, "Arquivo inválido.")
+    if not dados or len(dados) > 5 * 1024 * 1024:
+        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.INVALID_ARGUMENT, "O arquivo precisa ter até 5 MB.")
+
+    if nome.endswith(".pdf"):
+        partes = [types.Part.from_bytes(data=dados, mime_type="application/pdf"), PROMPT_CURRICULO]
+    elif nome.endswith(".docx"):
+        try:
+            partes = [f"CURRÍCULO:\n{texto_docx(dados)[:20000]}", PROMPT_CURRICULO]
+        except Exception:
+            raise https_fn.HttpsError(https_fn.FunctionsErrorCode.INVALID_ARGUMENT, "Não consegui abrir este .docx.")
+    elif nome.endswith(".txt"):
+        try:
+            conteudo = dados.decode("utf-8")
+        except UnicodeDecodeError:
+            conteudo = dados.decode("latin-1")
+        partes = [f"CURRÍCULO:\n{conteudo[:20000]}", PROMPT_CURRICULO]
+    else:
+        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.INVALID_ARGUMENT,
+                                  "Use um arquivo PDF, DOCX ou TXT. Se for .doc antigo, salve como .docx ou PDF.")
+
+    db = firestore.client()
+    perfil = get_perfil(db)
+    try:
+        bruto = gerar(perfil, partes, json_saida=True, temperatura=0.2)
+        r = json.loads(bruto[bruto.find("{"):bruto.rfind("}") + 1])
+    except Exception as erro:
+        print(f"importar_curriculo falhou: {erro}")
+        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.UNAVAILABLE, "A IA não conseguiu ler o currículo. Tente de novo.")
+
+    def num(v, padrao):
+        try:
+            return int(v)
+        except (TypeError, ValueError):
+            return padrao
+
+    extraido = {
+        "nome": str(r.get("nome", ""))[:120],
+        "titulo": str(r.get("titulo", ""))[:80],
+        "cidade": str(r.get("cidade", ""))[:80],
+        "resumo": str(r.get("resumo", ""))[:500],
+        "areas": [{"area": str(a.get("area", ""))[:60], "motivo": str(a.get("motivo", ""))[:300]}
+                  for a in r.get("areas", []) if isinstance(a, dict)][:4],
+        "cargos": [str(c).strip().lower()[:60] for c in r.get("cargos", []) if str(c).strip()][:10],
+        "palavras": {str(k).lower()[:50]: max(1, min(15, num(v, 3))) for k, v in (r.get("palavras") or {}).items()},
+        "penalidades": {str(k).lower()[:50]: max(-40, min(-1, num(v, -10))) for k, v in (r.get("penalidades") or {}).items()},
+    }
+    texto_cv = str(r.get("curriculo_texto", "")).strip()[:20000]
+    if not texto_cv:
+        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.UNAVAILABLE, "Não encontrei texto no currículo.")
+    db.document("config/perfil").set({
+        "curriculo": texto_cv, "extraido": extraido, "arquivo": nome[:120],
+        "curriculo_em": firestore.SERVER_TIMESTAMP,
+    }, merge=["curriculo", "extraido", "arquivo", "curriculo_em"])
+    return {"curriculo": texto_cv, **extraido}
 
 
 # ---------------------------------------------------------------------------
