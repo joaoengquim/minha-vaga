@@ -543,11 +543,13 @@ def analisar(perfil, ref, vaga):
     try:
         campos = dict(cidade=perfil.get("cidade", ""), cargo=vaga.get("cargo", ""), empresa=vaga.get("empresa", ""),
                       local=vaga.get("local", ""), desc=(vaga.get("desc") or "")[:3500])
+        quem = "claude-haiku"
         try:
             bruto = gerar_claude(PROMPT_ANALISE.format(curriculo=cv_completo(perfil)[:12000], **campos),
                                  json_saida=True, temperatura=0.3, max_tokens=1500, modelo=CLAUDE_ANALISE)
         except Exception as erro_claude:
             print(f"Análise no Claude falhou ({erro_claude}); usando Gemini econômico.")
+            quem = "gemini"
             bruto = gerar(perfil, PROMPT_ANALISE.format(curriculo=cv_resumido(perfil), **campos),
                           json_saida=True, temperatura=0.3, max_saida=1500)
         ia = ler_json(bruto)
@@ -561,7 +563,7 @@ def analisar(perfil, ref, vaga):
             "dicas": [str(x)[:300] for x in ia.get("dicas", [])][:5],
             "alerta": str(ia.get("alerta", ""))[:200],
         }
-        ref.update({"ia": ia, "ia_em": firestore.SERVER_TIMESTAMP})
+        ref.update({"ia": ia, "ia_em": firestore.SERVER_TIMESTAMP, "ia_por": quem})
         return ia
     except Exception as erro:
         print(f"Análise da vaga {ref.id} falhou: {erro}")

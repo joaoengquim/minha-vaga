@@ -20,6 +20,7 @@ for i, (email, _) in enumerate(main.contas_ativas(db), 1):
         v = doc.to_dict() or {}
         ok, rem = main.local_ok(perfil, v.get("cargo", ""), v.get("local", ""), v.get("desc", ""), v.get("remota"))
         c["total"] += 1
+        c["ia:" + str(v.get("ia_por") or ("antiga" if v.get("ia") else "sem"))] += 1
         c["acompanhada" if doc.id in st else ("ok" if ok else "fora")] += 1
         if not ok and doc.id not in st:
             fora.append(doc.reference)
