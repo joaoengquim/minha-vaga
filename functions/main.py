@@ -50,7 +50,8 @@ CONTAS_INICIAIS = {
 DONA_DADOS_ANTIGOS = "lizandradias2@hotmail.com"
 
 MODELOS = ["gemini-3.5-flash", "gemini-3.8-flash"]
-CLAUDE_MODELO = "claude-sonnet-5-5"
+CLAUDE_MODELO = "claude-sonnet-5-5"      # textos longos: currículo, carta, entrevista
+CLAUDE_ANALISE = "claude-haiku-5-5"      # análise das vagas: rápido e barato
 ANTHROPIC_KEY = SecretParam("ANTHROPIC_API_KEY")
 
 # Perfil base de quem ainda não aplicou as sugestões do currículo
@@ -422,7 +423,7 @@ def com_data(prompt):
     return aviso + str(prompt)
 
 
-def gerar(perfil, prompt, json_saida: bool = False, temperatura: float = 0.4) -> str:
+def gerar(perfil, prompt, json_saida: bool = False, temperatura: float = 0.4, max_saida: int = 8000) -> str:
     """Gemini no Vertex AI. prompt pode ser texto ou lista de partes; arquivos vão como ("arq", bytes, mime)."""
     from google import genai
     from google.genai import types
@@ -431,7 +432,9 @@ def gerar(perfil, prompt, json_saida: bool = False, temperatura: float = 0.4) ->
     prompt = [types.Part.from_bytes(data=p[1], mime_type=p[2]) if isinstance(p, tuple) else p for p in prompt] \
         if isinstance(prompt, list) else prompt
     cliente = genai.Client(vertexai=True, project=PROJETO, location="global")
-    config = types.GenerateContentConfig(temperature=temperatura,
+    # o raciocínio ("thinking") dos modelos Gemini é cobrado como saída: fica no mínimo
+    config = types.GenerateContentConfig(temperature=temperatura, max_output_tokens=max_saida,
+                                         thinking_config=types.ThinkingConfig(thinking_level="minimal"),
                                          response_mime_type="application/json" if json_saida else "text/plain")
     modelos = [perfil.get("modelo") or MODELOS[0]] + [m for m in MODELOS if m != perfil.get("modelo")]
     ultimo_erro = None
@@ -444,7 +447,8 @@ def gerar(perfil, prompt, json_saida: bool = False, temperatura: float = 0.4) ->
     raise RuntimeError(f"Nenhum modelo de IA respondeu: {ultimo_erro}")
 
 
-def gerar_claude(partes, json_saida: bool = False, temperatura: float = 0.4, max_tokens: int = 6000) -> str:
+def gerar_claude(partes, json_saida: bool = False, temperatura: float = 0.4, max_tokens: int = 6000,
+                 modelo: str = CLAUDE_MODELO) -> str:
     import anthropic
 
     chave = (ANTHROPIC_KEY.value or "").strip()
@@ -463,7 +467,7 @@ def gerar_claude(partes, json_saida: bool = False, temperatura: float = 0.4, max
     if json_saida:
         conteudo.append({"type": "text", "text": "Responda somente com o JSON, sem nenhum texto antes ou depois."})
     cliente = anthropic.Anthropic(api_key=chave, max_retries=2, timeout=150)
-    resp = cliente.messages.create(model=CLAUDE_MODELO, max_tokens=max_tokens, temperature=temperatura,
+    resp = cliente.messages.create(model=modelo, max_tokens=max_tokens, temperature=temperatura,
                                    messages=[{"role": "user", "content": conteudo}])
     return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
 
@@ -523,16 +527,30 @@ def avisar(db, email: str, titulo: str, corpo: str, link: str):
     return resp.success_count
 
 
+def cv_resumido(perfil) -> str:
+    """Versão curta do currículo para a IA de reserva: cargos, resumo, palavras-chave e o começo do texto."""
+    ex = perfil.get("extraido") or {}
+    partes = [f"Cargos buscados: {', '.join(perfil.get('cargos') or [])}",
+              f"Título: {ex.get('titulo', '')}", f"Resumo: {ex.get('resumo', '')}",
+              f"Palavras-chave: {', '.join(perfil.get('palavras') or [])}", cv_completo(perfil)[:3000]]
+    return "\n".join(p for p in partes if p.split(":")[-1].strip())
+
+
 def analisar(perfil, ref, vaga):
     """Pede à IA a análise da vaga e grava no campo "ia". Devolve a análise ou None."""
     if not perfil.get("curriculo"):
         return None
     try:
-        ia = ler_json(gerar(perfil, PROMPT_ANALISE.format(
-            cidade=perfil.get("cidade", ""), curriculo=cv_completo(perfil),
-            cargo=vaga.get("cargo", ""), empresa=vaga.get("empresa", ""),
-            local=vaga.get("local", ""), desc=(vaga.get("desc") or "")[:3500],
-        ), json_saida=True, temperatura=0.3))
+        campos = dict(cidade=perfil.get("cidade", ""), cargo=vaga.get("cargo", ""), empresa=vaga.get("empresa", ""),
+                      local=vaga.get("local", ""), desc=(vaga.get("desc") or "")[:3500])
+        try:
+            bruto = gerar_claude(PROMPT_ANALISE.format(curriculo=cv_completo(perfil)[:12000], **campos),
+                                 json_saida=True, temperatura=0.3, max_tokens=1500, modelo=CLAUDE_ANALISE)
+        except Exception as erro_claude:
+            print(f"Análise no Claude falhou ({erro_claude}); usando Gemini econômico.")
+            bruto = gerar(perfil, PROMPT_ANALISE.format(curriculo=cv_resumido(perfil), **campos),
+                          json_saida=True, temperatura=0.3, max_saida=1500)
+        ia = ler_json(bruto)
         ia = {
             "modalidade": str(ia.get("modalidade", "A confirmar"))[:20],
             "cidade": str(ia.get("cidade", ""))[:80],
@@ -551,7 +569,7 @@ def analisar(perfil, ref, vaga):
 
 
 @firestore_fn.on_document_created(document="contas/{email}/vagas/{vaga_id}", region=REGIAO,
-                                  memory=options.MemoryOption.MB_512, timeout_sec=120)
+                                  memory=options.MemoryOption.MB_512, timeout_sec=120, secrets=[ANTHROPIC_KEY])
 def analisar_vaga_conta(event: firestore_fn.Event[firestore_fn.DocumentSnapshot]) -> None:
     snap = event.data
     if snap is None:
@@ -575,7 +593,7 @@ def analisar_vaga_conta(event: firestore_fn.Event[firestore_fn.DocumentSnapshot]
 
 
 @scheduler_fn.on_schedule(schedule="15 8-22 * * *", timezone=FUSO, region=REGIAO,
-                          memory=options.MemoryOption.MB_512, timeout_sec=540)
+                          memory=options.MemoryOption.MB_512, timeout_sec=540, secrets=[ANTHROPIC_KEY])
 def analisar_pendentes(event: scheduler_fn.ScheduledEvent) -> None:
     """De hora em hora, analisa até 25 vagas sem análise (somando todas as contas)."""
     db = firestore.client()
