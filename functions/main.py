@@ -143,6 +143,18 @@ def exigir(req, master=False):
     return email
 
 
+def alvo(req):
+    """Conta em que a ação vale: a própria, ou outra quando o master está acessando o perfil dela."""
+    email = exigir(req)
+    outro = str((req.data or {}).get("conta", "")).lower()
+    if outro and outro != email:
+        exigir(req, master=True)
+        if not firestore.client().document(f"contas/{outro}").get().exists:
+            raise https_fn.HttpsError(https_fn.FunctionsErrorCode.NOT_FOUND, "Conta não encontrada.")
+        return outro
+    return email
+
+
 # ---------------------------------------------------------------------------
 # Nota de compatibilidade
 # ---------------------------------------------------------------------------
@@ -603,7 +615,7 @@ def limpar_doc(tipo, d):
 
 @https_fn.on_call(region=REGIAO, memory=options.MemoryOption.MB_512, timeout_sec=180, secrets=[ANTHROPIC_KEY])
 def gerar_material(req: https_fn.CallableRequest):
-    email = exigir(req)
+    email = alvo(req)
     tipo = (req.data or {}).get("tipo")
     vaga_id = str((req.data or {}).get("vagaId", ""))
     if tipo not in PROMPTS_MATERIAL or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", vaga_id):
@@ -722,7 +734,7 @@ def salvar_padrao(db, email, perfil, motivo: str, cv_texto: str = None):
 
 @https_fn.on_call(region=REGIAO, memory=options.MemoryOption.GB_1, timeout_sec=300, secrets=[ANTHROPIC_KEY])
 def importar_curriculo(req: https_fn.CallableRequest):
-    email = exigir(req)
+    email = alvo(req)
     nome, dados = receber_arquivo(req)
     partes = arquivo_partes(nome, dados, PROMPT_CURRICULO) if not re.search(r"\.(jpe?g|png|webp)$", nome) else None
     if not partes:
@@ -773,7 +785,7 @@ Curso que a pessoa diz ter concluído: {curso} — {instituicao}."""
 
 @https_fn.on_call(region=REGIAO, memory=options.MemoryOption.GB_1, timeout_sec=300, secrets=[ANTHROPIC_KEY])
 def registrar_certificado(req: https_fn.CallableRequest):
-    email = exigir(req)
+    email = alvo(req)
     nome, dados = receber_arquivo(req)
     curso_app = str((req.data or {}).get("curso", ""))[:160]
     inst_app = str((req.data or {}).get("instituicao", ""))[:120]
