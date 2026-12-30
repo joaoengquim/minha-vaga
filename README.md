@@ -57,19 +57,17 @@ Se a publicação das funções der erro de permissão, dê à conta de serviço
 
 ## Como funciona
 
-- `coletar_vagas`: às 6h00, 6h30, 7h00 e 7h30 (horário de Brasília) faz as buscas do perfil e grava em `vagas` as que têm nota 10 ou mais.
-- `analisar_vaga`: a cada vaga nova, a IA (Gemini no Vertex AI do próprio projeto, sem chave de API) analisa o anúncio: modalidade real, resumo, pontos fortes, o que falta e dicas. Se a nota passar do mínimo do perfil, manda aviso para os aparelhos cadastrados.
-- `analisar_pendentes`: de hora em hora (8h às 22h), analisa até 25 vagas que ficaram sem análise.
-- `gerar_material`: chamada pelo app para escrever currículo sob medida, carta de apresentação ou preparação para entrevista. O texto fica salvo em `usuarios/{id}/materiais`.
-- `lembrar_followup`: todo dia às 9h07 avisa das candidaturas paradas há 7 dias ou mais.
-- `limpar_vagas_antigas`: todo domingo apaga vagas publicadas há mais de 30 dias.
-- O perfil de busca (cargos, cidade, palavras-chave, nota para aviso e o currículo usado pela IA) fica em `config/perfil` e é editado na aba **Perfil** do app.
-- O andamento (etapa, datas, anotações, cursos concluídos) fica em `usuarios/{id}`.
-- O app é instalável no celular (`manifest.webmanifest` e `sw.js`) e recebe avisos pelo Firebase Cloud Messaging.
+**Usuários.** Cada pessoa tem uma conta em `contas/{email}` (nome, papel, ativo, acessos e andamento), um perfil em `perfis/{email}` (currículo, cargos, cidade, palavras-chave, certificados, currículo padrão) e as próprias vagas em `contas/{email}/vagas`. O usuário **master** vê a aba **Admin**: lista de usuários, inclusão de novos e-mails, edição de nome, papel e bloqueio, e um painel de cada pessoa (vagas, candidaturas, acessos, perfil e última coleta). Na primeira entrada, as contas iniciais são criadas e os dados antigos migram para a conta da Lizandra.
 
-Para rodar uma coleta na hora: Google Cloud Console > Cloud Scheduler > `firebase-schedule-coletar_vagas…` > **Forçar execução**. Os registros ficam em Console do Firebase > Functions > Registros.
-
-Para trocar o modelo de IA, mude a lista `MODELOS` em `functions/main.py` (ou o campo `modelo` em `config/perfil`).
+**Funções.**
+- `entrar`: chamada a cada login; confere a conta e registra o acesso.
+- `coletar_vagas`: das 6h às 9h30, de meia em meia hora, faz as buscas de todos os perfis com cargos e cidade.
+- `analisar_vaga_conta`: analisa cada vaga nova com o Gemini e avisa se a nota for alta.
+- `analisar_pendentes`: de hora em hora, analisa vagas que ficaram sem análise.
+- `importar_curriculo`: lê o currículo enviado, sugere áreas, cargos e palavras-chave e monta o currículo padrão.
+- `registrar_certificado`: lê o certificado de um curso concluído e cria uma nova versão do currículo padrão.
+- `gerar_material`: currículo sob medida, carta e preparação para entrevista.
+- `lembrar_followup` e `limpar_vagas_antigas`: lembretes diários e limpeza semanal.
 
 ## IA: Claude e Gemini
 

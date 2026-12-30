@@ -1,19 +1,18 @@
 """
 Minha Vaga — funções do servidor (Cloud Functions for Firebase, Python)
 
-- coletar_vagas ........ de manhã, faz as buscas do perfil e grava as vagas compatíveis
-- analisar_vaga ........ a cada vaga nova, a IA (Gemini no Vertex AI) analisa o anúncio
-                         e, se a nota for alta, manda aviso para o celular
+Cada pessoa tem uma conta (contas/{email}), um perfil (perfis/{email}) e as próprias vagas
+(contas/{email}/vagas). O usuário master administra as contas pela área Admin do app.
+
+- entrar ............... chamada pelo app a cada login: confere a conta e registra o acesso
+- coletar_vagas ........ de manhã, faz as buscas de cada perfil e grava as vagas compatíveis
+- analisar_vaga_conta .. a cada vaga nova, a IA (Gemini) analisa o anúncio e avisa se a nota for alta
 - analisar_pendentes ... de hora em hora, analisa as vagas que ficaram sem análise
-- importar_curriculo ... chamada pelo app: lê o currículo enviado (PDF, DOCX ou TXT), preenche
-                         o perfil e sugere áreas, cargos e palavras-chave
-- gerar_material ....... chamada pelo app: currículo sob medida, carta ou preparação
-                         para entrevista de uma vaga
+- importar_curriculo ... lê o currículo enviado (PDF, DOCX ou TXT), preenche o perfil e monta o currículo padrão
+- registrar_certificado  lê o certificado de um curso concluído e acrescenta ao currículo padrão
+- gerar_material ....... currículo sob medida, carta ou preparação para entrevista de uma vaga
 - lembrar_followup ..... todo dia, avisa das candidaturas paradas há 7 dias ou mais
 - limpar_vagas_antigas . todo domingo, apaga vagas com mais de 30 dias
-
-O perfil (cargos, cidade, palavras-chave, currículo) fica no documento config/perfil
-do Firestore e é editado na aba Perfil do app. Os valores abaixo são o ponto de partida.
 """
 
 import base64
@@ -21,10 +20,10 @@ import hashlib
 import html
 import io
 import json
-import zipfile
 import re
 import time
 import unicodedata
+import zipfile
 from datetime import datetime, timedelta, timezone
 
 from firebase_admin import firestore, initialize_app, messaging
@@ -36,27 +35,34 @@ initialize_app()
 PROJETO = "minha-vaga-77daa"
 REGIAO = "southamerica-east1"
 FUSO = "America/Sao_Paulo"
+BR = timezone(timedelta(hours=-3))
 URL_APP = "https://minha-vaga-77daa.web.app/"
 BUSCAS_POR_RODADA = 5
 NOTA_MINIMA = 10
 DIAS = 3
 
-# Quem pode usar o app (o mesmo controle está em firestore.rules)
-ACESSO = {"joaoengquim@gmail.com", "lizandradias2@hotmail.com"}
+# Contas criadas na primeira vez que alguém entra (depois, o master gerencia pela área Admin)
+CONTAS_INICIAIS = {
+    "joaoengquim@gmail.com": {"nome": "João Bosco", "papel": "master"},
+    "lizandradias2@hotmail.com": {"nome": "Lizandra Suellen Dias", "papel": "usuario"},
+}
+# Dona dos dados que existiam antes do controle de usuários (perfil, vagas e candidaturas da Lizandra)
+DONA_DADOS_ANTIGOS = "lizandradias2@hotmail.com"
 
-# Modelos de IA, em ordem de preferência. O perfil pode trocar o primeiro.
 MODELOS = ["gemini-3.5-flash", "gemini-3.8-flash"]
-
-# Claude (API da Anthropic, créditos mensais do plano Team) escreve os textos e lê o currículo.
-# A chave fica no Secret Manager com o nome ANTHROPIC_API_KEY. Se o Claude falhar
-# (sem chave, sem créditos no mês ou fora do ar), o Gemini assume.
 CLAUDE_MODELO = "claude-sonnet-5-5"
 ANTHROPIC_KEY = SecretParam("ANTHROPIC_API_KEY")
 
-# ---------------------------------------------------------------------------
-# Perfil padrão
-# ---------------------------------------------------------------------------
-PERFIL_PADRAO = {
+# Perfil base de quem ainda não aplicou as sugestões do currículo
+PERFIL_BASE = {
+    "cargos": [], "cidade": "", "remoto": True, "palavras": {}, "bonus_titulo": {},
+    "penalidades": {"estágio": -25, "estagiário": -25, "jovem aprendiz": -25, "aprendiz": -20,
+                    "trainee": -10, "diretor": -25},
+    "nota_aviso": 50, "modelo": MODELOS[0], "curriculo": "", "certificados": [],
+}
+
+# Perfil de busca da Lizandra antes do controle de usuários (usado só na migração)
+PERFIL_LIZANDRA = {
     "cargos": [
         "assistente administrativo", "analista administrativo",
         "assistente de departamento pessoal", "analista de departamento pessoal",
@@ -96,11 +102,45 @@ PERFIL_PADRAO = {
 }
 
 
-def get_perfil(db):
-    salvo = db.document("config/perfil").get().to_dict() or {}
-    perfil = dict(PERFIL_PADRAO)
+
+def agora_br():
+    return datetime.now(BR)
+
+
+def get_perfil(db, email):
+    salvo = db.document(f"perfis/{email}").get().to_dict() or {}
+    perfil = dict(PERFIL_BASE)
     perfil.update({k: v for k, v in salvo.items() if v not in (None, "", [], {})})
     return perfil
+
+
+def contas_ativas(db):
+    return [(c.id, c.to_dict() or {}) for c in db.collection("contas").stream() if (c.to_dict() or {}).get("ativo", True)]
+
+
+def cv_completo(perfil) -> str:
+    cv = perfil.get("curriculo") or ""
+    certs = perfil.get("certificados") or []
+    if certs:
+        cv += "\n\nCursos e certificações concluídos (com certificado):\n" + "\n".join(
+            f"- {c.get('curso', '')} — {c.get('instituicao', '')}"
+            + (f", {c['carga_horaria']}" if c.get("carga_horaria") else "")
+            + (f" ({c['conclusao']})" if c.get("conclusao") else "") for c in certs)
+    return cv
+
+
+def exigir(req, master=False):
+    """Confere se quem chamou tem conta ativa (e se é master, quando pedido). Devolve o e-mail."""
+    token = (req.auth.token if req.auth else {}) or {}
+    email = str(token.get("email", "")).lower()
+    if not email or not token.get("email_verified"):
+        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.UNAUTHENTICATED, "Entre com um e-mail confirmado.")
+    conta = firestore.client().document(f"contas/{email}").get().to_dict()
+    if not conta or not conta.get("ativo", True):
+        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.PERMISSION_DENIED, "Sem acesso ao Minha Vaga.")
+    if master and conta.get("papel") != "master":
+        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.PERMISSION_DENIED, "Só o usuário master pode fazer isso.")
+    return email
 
 
 # ---------------------------------------------------------------------------
@@ -114,17 +154,19 @@ def normalizar(texto) -> str:
 
 
 def contem(texto: str, termo: str) -> bool:
-    return re.search(r"(?<!\w)" + re.escape(termo) + r"(?!\w)", texto) is not None
+    return bool(termo) and re.search(r"(?<!\w)" + re.escape(termo) + r"(?!\w)", texto) is not None
 
 
 def avaliar(perfil, titulo: str, descricao: str):
     t, d = normalizar(titulo), normalizar(descricao)
     texto = f"{t} {d}"
-    palavras = {normalizar(k): int(v) for k, v in perfil["palavras"].items()}
+    palavras = {normalizar(k): int(v) for k, v in (perfil.get("palavras") or {}).items()}
     achadas = [k for k in palavras if contem(texto, k)]
     nota = sum(palavras[k] for k in achadas)
-    nota += sum(int(v) for k, v in perfil["bonus_titulo"].items() if contem(t, normalizar(k)))
-    nota += sum(int(v) for k, v in perfil["penalidades"].items() if contem(t, normalizar(k)))
+    nota += sum(int(v) for k, v in (perfil.get("bonus_titulo") or {}).items() if contem(t, normalizar(k)))
+    if any(contem(t, normalizar(c)) for c in perfil.get("cargos") or []):
+        nota += 15
+    nota += sum(int(v) for k, v in (perfil.get("penalidades") or {}).items() if contem(t, normalizar(k)))
     return nota, ", ".join(achadas[:8])
 
 
@@ -142,7 +184,72 @@ def numero(valor):
 
 
 # ---------------------------------------------------------------------------
-# Coleta
+# Entrada no app: confere a conta, registra o acesso e cria as contas na primeira vez
+# ---------------------------------------------------------------------------
+def migrar_dados_antigos(db):
+    """Leva o perfil, as vagas e as candidaturas de antes do controle de usuários para a conta da dona."""
+    marca = db.document("sistema/migracao")
+    if (marca.get().to_dict() or {}).get("feita"):
+        return
+    dona = DONA_DADOS_ANTIGOS
+    antigo = db.document("config/perfil").get().to_dict() or {}
+    perfil = dict(PERFIL_LIZANDRA)
+    perfil.update({k: v for k, v in antigo.items() if v not in (None, "", [], {})})
+    perfil.pop("modelo", None)
+    db.document(f"perfis/{dona}").set(perfil, merge=True)
+
+    lote, n = db.batch(), 0
+    for v in db.collection("vagas").stream():
+        lote.set(db.document(f"contas/{dona}/vagas/{v.id}"), v.to_dict() or {})
+        n += 1
+        if n % 400 == 0:
+            lote.commit()
+            lote = db.batch()
+    lote.commit()
+
+    estado = {}
+    for u in db.collection("usuarios").stream():
+        d = u.to_dict() or {}
+        for campo in ("st", "notes", "cur", "dt", "hist", "lemb"):
+            if d.get(campo):
+                estado.setdefault(campo, {}).update(d[campo])
+        for m in u.reference.collection("materiais").stream():
+            db.document(f"contas/{dona}/materiais/{m.id}").set(m.to_dict() or {})
+    if estado:
+        db.document(f"contas/{dona}").set(estado, merge=True)
+    marca.set({"feita": True, "em": firestore.SERVER_TIMESTAMP, "vagas": n})
+    print(f"Migração feita: {n} vagas para {dona}")
+
+
+@https_fn.on_call(region=REGIAO, timeout_sec=300)
+def entrar(req: https_fn.CallableRequest):
+    token = (req.auth.token if req.auth else {}) or {}
+    email = str(token.get("email", "")).lower()
+    if not email or not token.get("email_verified"):
+        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.UNAUTHENTICATED, "Entre com um e-mail confirmado.")
+    db = firestore.client()
+    if not list(db.collection("contas").limit(1).stream()):
+        for e, dados in CONTAS_INICIAIS.items():
+            db.document(f"contas/{e}").set({**dados, "email": e, "ativo": True, "acessos": 0,
+                                             "criado_em": firestore.SERVER_TIMESTAMP})
+    migrar_dados_antigos(db)
+
+    ref = db.document(f"contas/{email}")
+    conta = ref.get().to_dict()
+    if not conta or not conta.get("ativo", True):
+        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.PERMISSION_DENIED,
+                                  "Este e-mail ainda não tem acesso ao Minha Vaga. Peça ao administrador para incluí-lo.")
+    hoje = agora_br().date().isoformat()
+    dias = dict(conta.get("acessos_dia") or {})
+    dias[hoje] = int(dias.get(hoje, 0)) + 1
+    dias = dict(sorted(dias.items())[-90:])
+    ref.update({"acessos": firestore.Increment(1), "ultimo_acesso": firestore.SERVER_TIMESTAMP,
+                "acessos_dia": dias, "uid": req.auth.uid})
+    return {"email": email, "nome": conta.get("nome", ""), "papel": conta.get("papel", "usuario")}
+
+
+# ---------------------------------------------------------------------------
+# Coleta (todas as contas ativas com perfil de busca)
 # ---------------------------------------------------------------------------
 def buscar(cargo, local, remoto):
     from jobspy import scrape_jobs
@@ -155,44 +262,49 @@ def buscar(cargo, local, remoto):
     )
 
 
-@scheduler_fn.on_schedule(schedule="*/30 6-7 * * *", timezone=FUSO, region=REGIAO,
+@scheduler_fn.on_schedule(schedule="*/30 6-9 * * *", timezone=FUSO, region=REGIAO,
                           memory=options.MemoryOption.GB_1, timeout_sec=540)
 def coletar_vagas(event: scheduler_fn.ScheduledEvent) -> None:
     db = firestore.client()
-    perfil = get_perfil(db)
-    buscas = [(c, perfil["cidade"], False) for c in perfil["cargos"]]
-    if perfil.get("remoto", True):
-        buscas += [(c, "Brasil", True) for c in perfil["cargos"]]
-    if not buscas:
+    fila, perfis = [], {}
+    for email, _ in contas_ativas(db):
+        perfil = get_perfil(db, email)
+        if not perfil.get("cargos") or not perfil.get("cidade"):
+            continue
+        perfis[email] = perfil
+        fila += [(email, c, perfil["cidade"], False) for c in perfil["cargos"]]
+        if perfil.get("remoto", True):
+            fila += [(email, c, "Brasil", True) for c in perfil["cargos"]]
+    if not fila:
+        print("Nenhum perfil com cargos e cidade.")
         return
 
     cursor_ref = db.document("sistema/coleta")
-    cursor = (cursor_ref.get().to_dict() or {}).get("proxima", 0) % len(buscas)
-    rodada = buscas[cursor:cursor + BUSCAS_POR_RODADA]
-    gravadas, por_site, erros = 0, {}, []
-
-    for cargo, local, remoto in rodada:
+    cursor = (cursor_ref.get().to_dict() or {}).get("proxima", 0) % len(fila)
+    rodada = fila[cursor:cursor + BUSCAS_POR_RODADA]
+    resumo = {}
+    for email, cargo, local, remoto in rodada:
+        r = resumo.setdefault(email, {"vagas": 0, "por_site": {}, "erros": []})
         try:
             df = buscar(cargo, local, remoto)
         except Exception as erro:
-            erros.append(f"{cargo}: {erro}")
+            r["erros"].append(f"{cargo}: {str(erro)[:120]}")
             continue
         for site, msg in (getattr(df, "attrs", {}) or {}).get("errors", {}).items():
-            erros.append(f"{site}: {str(msg)[:120]}")
-
+            r["erros"].append(f"{site}: {str(msg)[:120]}")
         lote = db.batch()
         for _, v in df.iterrows():
             link = texto(v.get("job_url"))
             if not link:
                 continue
             titulo, descricao = texto(v.get("title")), texto(v.get("description"))
-            nota, palavras = avaliar(perfil, titulo, descricao)
+            nota, palavras = avaliar(perfis[email], titulo, descricao)
             if nota < NOTA_MINIMA:
                 continue
             site = texto(v.get("site"))
-            por_site[site] = por_site.get(site, 0) + 1
+            r["por_site"][site] = r["por_site"].get(site, 0) + 1
             doc_id = hashlib.sha1(link.encode()).hexdigest()[:20]
-            lote.set(db.collection("vagas").document(doc_id), {
+            lote.set(db.document(f"contas/{email}/vagas/{doc_id}"), {
                 "cargo": titulo, "empresa": texto(v.get("company")),
                 "local": texto(v.get("location")), "site": site,
                 "data": texto(v.get("date_posted"))[:10],
@@ -202,14 +314,14 @@ def coletar_vagas(event: scheduler_fn.ScheduledEvent) -> None:
                 "busca": f"{cargo} ({'remoto' if remoto else local})",
                 "atualizada_em": firestore.SERVER_TIMESTAMP,
             }, merge=True)
-            gravadas += 1
+            r["vagas"] += 1
         lote.commit()
         time.sleep(10)
 
-    cursor_ref.set({"proxima": cursor + len(rodada), "ultima": firestore.SERVER_TIMESTAMP,
-                    "ultima_rodada": {"vagas": gravadas, "por_site": por_site, "erros": erros[:10]}},
-                   merge=True)
-    print(f"Rodada {cursor}–{cursor + len(rodada) - 1}: {gravadas} vagas gravadas {por_site}; erros: {erros[:5]}")
+    cursor_ref.set({"proxima": cursor + len(rodada), "ultima": firestore.SERVER_TIMESTAMP}, merge=True)
+    for email, r in resumo.items():
+        db.document(f"contas/{email}").set({"coleta": {**r, "em": firestore.SERVER_TIMESTAMP}}, merge=True)
+    print(f"Rodada {cursor}: {resumo}")
 
 
 # ---------------------------------------------------------------------------
@@ -221,7 +333,7 @@ MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "a
 
 def com_data(prompt):
     """Diz à IA a data de hoje, para ela não tratar datas recentes como futuras."""
-    hoje = datetime.now(timezone(timedelta(hours=-3)))
+    hoje = agora_br()
     aviso = (f"Data de hoje: {hoje.day} de {MESES[hoje.month - 1]} de {hoje.year}. "
              "Considere datas até hoje como passadas ou atuais, nunca como erro de digitação.\n\n")
     if isinstance(prompt, list):
@@ -230,26 +342,22 @@ def com_data(prompt):
 
 
 def gerar(perfil, prompt, json_saida: bool = False, temperatura: float = 0.4) -> str:
-    """prompt pode ser um texto ou uma lista de partes (texto, arquivo)."""
-    prompt = com_data(prompt)
+    """Gemini no Vertex AI. prompt pode ser texto ou lista de partes; arquivos vão como ("arq", bytes, mime)."""
     from google import genai
     from google.genai import types
 
+    prompt = com_data(prompt)
+    prompt = [types.Part.from_bytes(data=p[1], mime_type=p[2]) if isinstance(p, tuple) else p for p in prompt] \
+        if isinstance(prompt, list) else prompt
     cliente = genai.Client(vertexai=True, project=PROJETO, location="global")
-    if isinstance(prompt, list):
-        prompt = [types.Part.from_bytes(data=p[1], mime_type="application/pdf")
-                  if isinstance(p, tuple) and p[0] == "pdf" else p for p in prompt]
-    config = types.GenerateContentConfig(
-        temperature=temperatura,
-        response_mime_type="application/json" if json_saida else "text/plain",
-    )
+    config = types.GenerateContentConfig(temperature=temperatura,
+                                         response_mime_type="application/json" if json_saida else "text/plain")
     modelos = [perfil.get("modelo") or MODELOS[0]] + [m for m in MODELOS if m != perfil.get("modelo")]
     ultimo_erro = None
     for modelo in modelos:
         try:
-            resp = cliente.models.generate_content(model=modelo, contents=prompt, config=config)
-            return resp.text or ""
-        except Exception as erro:  # modelo indisponível: tenta o próximo
+            return cliente.models.generate_content(model=modelo, contents=prompt, config=config).text or ""
+        except Exception as erro:
             ultimo_erro = erro
             print(f"Modelo {modelo} falhou: {erro}")
     raise RuntimeError(f"Nenhum modelo de IA respondeu: {ultimo_erro}")
@@ -261,13 +369,14 @@ def gerar_claude(partes, json_saida: bool = False, temperatura: float = 0.4, max
     chave = (ANTHROPIC_KEY.value or "").strip()
     if not chave:
         raise RuntimeError("chave ANTHROPIC_API_KEY ausente")
-    partes = com_data(partes if isinstance(partes, list) else [partes])
     conteudo = []
-    for p in partes:
-        if isinstance(p, tuple) and p[0] == "pdf":
-            conteudo.append({"type": "document", "source": {
-                "type": "base64", "media_type": "application/pdf",
-                "data": base64.b64encode(p[1]).decode()}})
+    for p in com_data(partes if isinstance(partes, list) else [partes]):
+        if isinstance(p, tuple):
+            dados64 = base64.b64encode(p[1]).decode()
+            if p[2] == "application/pdf":
+                conteudo.append({"type": "document", "source": {"type": "base64", "media_type": p[2], "data": dados64}})
+            else:
+                conteudo.append({"type": "image", "source": {"type": "base64", "media_type": p[2], "data": dados64}})
         else:
             conteudo.append({"type": "text", "text": str(p)})
     if json_saida:
@@ -285,6 +394,10 @@ def gerar_texto(perfil, partes, json_saida: bool = False, temperatura: float = 0
     except Exception as erro:
         print(f"Claude indisponível ({erro}); usando Gemini.")
         return gerar(perfil, partes, json_saida, temperatura), "gemini"
+
+
+def ler_json(bruto: str) -> dict:
+    return json.loads(bruto[bruto.find("{"):bruto.rfind("}") + 1])
 
 
 PROMPT_ANALISE = """Você ajuda uma candidata a emprego no Brasil. Compare a vaga com o currículo dela e responda
@@ -310,42 +423,35 @@ ANÚNCIO:
 """
 
 
-def avisar(db, titulo: str, corpo: str, link: str):
-    """Manda notificação para todos os aparelhos cadastrados."""
-    tokens, donos = [], []
-    for u in db.collection("usuarios").stream():
-        for tk in (u.to_dict() or {}).get("tokens", []) or []:
-            tokens.append(tk)
-            donos.append(u.reference)
+
+def avisar(db, email: str, titulo: str, corpo: str, link: str):
+    """Manda notificação para os aparelhos cadastrados de uma conta."""
+    ref = db.document(f"contas/{email}")
+    tokens = (ref.get().to_dict() or {}).get("tokens", []) or []
     if not tokens:
         return 0
     msg = messaging.MulticastMessage(
-        tokens=tokens,
-        notification=messaging.Notification(title=titulo, body=corpo),
+        tokens=tokens, notification=messaging.Notification(title=titulo, body=corpo),
         webpush=messaging.WebpushConfig(
             notification=messaging.WebpushNotification(icon=URL_APP + "icone-192.png"),
-            fcm_options=messaging.WebpushFCMOptions(link=link),
-        ),
-    )
+            fcm_options=messaging.WebpushFCMOptions(link=link)))
     resp = messaging.send_each_for_multicast(msg)
-    for i, r in enumerate(resp.responses):  # remove aparelhos que não existem mais
+    for i, r in enumerate(resp.responses):
         if not r.success and r.exception and "registration" in str(r.exception).lower():
-            donos[i].update({"tokens": firestore.ArrayRemove([tokens[i]])})
+            ref.update({"tokens": firestore.ArrayRemove([tokens[i]])})
     return resp.success_count
 
 
-def analisar(db, perfil, ref, vaga):
+def analisar(perfil, ref, vaga):
     """Pede à IA a análise da vaga e grava no campo "ia". Devolve a análise ou None."""
     if not perfil.get("curriculo"):
-        print("Sem currículo em config/perfil: análise adiada.")
         return None
     try:
-        bruto = gerar(perfil, PROMPT_ANALISE.format(
-            cidade=perfil["cidade"], curriculo=perfil["curriculo"],
+        ia = ler_json(gerar(perfil, PROMPT_ANALISE.format(
+            cidade=perfil.get("cidade", ""), curriculo=cv_completo(perfil),
             cargo=vaga.get("cargo", ""), empresa=vaga.get("empresa", ""),
             local=vaga.get("local", ""), desc=(vaga.get("desc") or "")[:3500],
-        ), json_saida=True, temperatura=0.3)
-        ia = json.loads(bruto[bruto.find("{"):bruto.rfind("}") + 1])
+        ), json_saida=True, temperatura=0.3))
         ia = {
             "modalidade": str(ia.get("modalidade", "A confirmar"))[:20],
             "cidade": str(ia.get("cidade", ""))[:80],
@@ -363,42 +469,46 @@ def analisar(db, perfil, ref, vaga):
         return None
 
 
-@firestore_fn.on_document_created(document="vagas/{vaga_id}", region=REGIAO,
+@firestore_fn.on_document_created(document="contas/{email}/vagas/{vaga_id}", region=REGIAO,
                                   memory=options.MemoryOption.MB_512, timeout_sec=120)
-def analisar_vaga(event: firestore_fn.Event[firestore_fn.DocumentSnapshot]) -> None:
+def analisar_vaga_conta(event: firestore_fn.Event[firestore_fn.DocumentSnapshot]) -> None:
     snap = event.data
     if snap is None:
         return
-    vaga = snap.to_dict() or {}
+    vaga, email = snap.to_dict() or {}, event.params["email"]
+    if vaga.get("ia"):  # vaga copiada já analisada (migração): não analisa nem avisa de novo
+        return
     db = firestore.client()
-    perfil = get_perfil(db)
-    ia = analisar(db, perfil, snap.reference, vaga)
+    perfil = get_perfil(db, email)
+    ia = analisar(perfil, snap.reference, vaga)
     if int(vaga.get("nota", 0)) >= int(perfil.get("nota_aviso", 50)):
-        corpo = f"{vaga.get('empresa', '')} · {vaga.get('local', '')}"
-        if ia and ia.get("resumo"):
-            corpo = ia["resumo"]
-        avisar(db, f"Vaga nova: {vaga.get('cargo', '')}", corpo[:180],
-               URL_APP + "#vaga-" + event.params["vaga_id"])
+        corpo = (ia or {}).get("resumo") or f"{vaga.get('empresa', '')} · {vaga.get('local', '')}"
+        avisar(db, email, f"Vaga nova: {vaga.get('cargo', '')}", corpo[:180], URL_APP + "#vaga-" + event.params["vaga_id"])
 
 
 @scheduler_fn.on_schedule(schedule="15 8-22 * * *", timezone=FUSO, region=REGIAO,
                           memory=options.MemoryOption.MB_512, timeout_sec=540)
 def analisar_pendentes(event: scheduler_fn.ScheduledEvent) -> None:
-    """De hora em hora, analisa até 25 vagas que ainda não têm análise (vagas antigas ou falhas)."""
+    """De hora em hora, analisa até 25 vagas sem análise (somando todas as contas)."""
     db = firestore.client()
-    perfil = get_perfil(db)
     feitas = 0
-    for doc in db.collection("vagas").order_by("nota", direction=firestore.Query.DESCENDING).limit(300).stream():
-        if feitas >= 25:
-            break
-        vaga = doc.to_dict() or {}
-        if vaga.get("ia"):
+    for email, _ in contas_ativas(db):
+        perfil = get_perfil(db, email)
+        if not perfil.get("curriculo"):
             continue
-        analisar(db, perfil, doc.reference, vaga)
-        feitas += 1
+        for doc in db.collection(f"contas/{email}/vagas").order_by("nota", direction=firestore.Query.DESCENDING).limit(300).stream():
+            if feitas >= 25:
+                break
+            vaga = doc.to_dict() or {}
+            if not vaga.get("ia"):
+                analisar(perfil, doc.reference, vaga)
+                feitas += 1
     print(f"{feitas} vagas analisadas")
 
 
+# ---------------------------------------------------------------------------
+# Currículo sob medida, carta e entrevista
+# ---------------------------------------------------------------------------
 REGRAS_VERDADE = ("Use só fatos do currículo original: não invente cargos, empresas, datas, cursos, números, "
                   "resultados, ferramentas nem LinkedIn. Se algo não estiver no currículo, deixe o campo vazio.")
 
@@ -490,48 +600,44 @@ def limpar_doc(tipo, d):
     return doc, "\n".join(linhas).strip()
 
 
+
 @https_fn.on_call(region=REGIAO, memory=options.MemoryOption.MB_512, timeout_sec=180, secrets=[ANTHROPIC_KEY])
 def gerar_material(req: https_fn.CallableRequest):
-    token = (req.auth.token if req.auth else {}) or {}
-    email = str(token.get("email", "")).lower()
-    if email not in ACESSO or not token.get("email_verified"):
-        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.PERMISSION_DENIED, "Sem acesso ao Minha Vaga.")
+    email = exigir(req)
     tipo = (req.data or {}).get("tipo")
     vaga_id = str((req.data or {}).get("vagaId", ""))
     if tipo not in PROMPTS_MATERIAL or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", vaga_id):
         raise https_fn.HttpsError(https_fn.FunctionsErrorCode.INVALID_ARGUMENT, "Pedido inválido.")
-
     db = firestore.client()
-    vaga = db.document(f"vagas/{vaga_id}").get().to_dict()
+    vaga = db.document(f"contas/{email}/vagas/{vaga_id}").get().to_dict()
     if not vaga:
         raise https_fn.HttpsError(https_fn.FunctionsErrorCode.NOT_FOUND, "Vaga não encontrada.")
-    perfil = get_perfil(db)
+    perfil = get_perfil(db, email)
     if not perfil.get("curriculo"):
-        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.FAILED_PRECONDITION,
-                                  "Cole o currículo na aba Perfil antes de usar a IA.")
-    prompt = (f"{PROMPTS_MATERIAL[tipo]}\n\nCURRÍCULO:\n{perfil['curriculo']}\n\n"
+        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.FAILED_PRECONDITION, "Envie o currículo na aba Perfil antes de usar a IA.")
+    prompt = (f"{REGRAS_VERDADE}\n\n{PROMPTS_MATERIAL[tipo]}\n\nCURRÍCULO:\n{cv_completo(perfil)}\n\n"
               f"VAGA: {vaga.get('cargo', '')} — {vaga.get('empresa', '')} — {vaga.get('local', '')}\n"
               f"ANÚNCIO:\n{(vaga.get('desc') or '')[:3500]}")
-    prompt = f"{REGRAS_VERDADE}\n\n{prompt}"
     doc = None
     try:
         if tipo in ("curriculo", "carta"):
             bruto, quem = gerar_texto(perfil, prompt, json_saida=True, temperatura=0.4)
-            doc, saida = limpar_doc(tipo, json.loads(bruto[bruto.find("{"):bruto.rfind("}") + 1]))
+            doc, saida = limpar_doc(tipo, ler_json(bruto))
         else:
             saida, quem = gerar_texto(perfil, prompt, temperatura=0.5)
             saida = saida.strip()
     except Exception as erro:
         print(f"gerar_material falhou: {erro}")
         raise https_fn.HttpsError(https_fn.FunctionsErrorCode.UNAVAILABLE, "A IA não respondeu. Tente de novo.")
-    db.document(f"usuarios/{req.auth.uid}/materiais/{vaga_id}_{tipo}").set(
-        {"texto": saida, "doc": doc, "tipo": tipo, "vaga": vaga_id, "empresa": vaga.get("empresa", ""),
-         "ia": quem, "criado_em": firestore.SERVER_TIMESTAMP})
-    return {"texto": saida, "doc": doc, "ia": quem, "empresa": vaga.get("empresa", "")}
+    dados = {"texto": saida, "doc": doc, "tipo": tipo, "vaga": vaga_id, "cargo": vaga.get("cargo", ""),
+             "empresa": vaga.get("empresa", ""), "ia": quem, "criado_em": firestore.SERVER_TIMESTAMP}
+    db.document(f"contas/{email}/materiais/{vaga_id}_{tipo}").set(dados)
+    dados.pop("criado_em")
+    return dados
 
 
 # ---------------------------------------------------------------------------
-# Currículo enviado pelo app
+# Currículo padrão: enviado pela pessoa e atualizado a cada curso concluído
 # ---------------------------------------------------------------------------
 PROMPT_CURRICULO = """Você recebeu o currículo de uma pessoa que procura emprego no Brasil. Leia tudo e responda
 SOMENTE com um JSON válido, em português, neste formato:
@@ -550,6 +656,18 @@ Regras: 2 a 4 áreas; 20 a 35 palavras-chave, com peso maior para as atividades 
 8 a 15 penalidades. Não invente nada que não esteja no currículo."""
 
 
+
+PROMPT_PADRAO = """Monte a versão padrão (geral, não ligada a uma vaga) do currículo abaixo, em português,
+otimizada para robôs de recrutamento (ATS) e voltada aos cargos: {cargos}.
+Responda SOMENTE com um JSON válido no mesmo formato de um currículo sob medida:
+{{"nome": "", "cidade": "", "telefone": "", "email": "", "linkedin": "", "objetivo": "", "resumo": "",
+  "experiencias": [{{"cargo": "", "empresa": "", "periodo": "", "topicos": []}}],
+  "formacao": [{{"curso": "", "instituicao": "", "conclusao": ""}}],
+  "habilidades": [], "idiomas": [], "certificacoes": []}}
+Ordem cronológica inversa, tópicos começando com verbo de ação, tudo em UMA página A4.
+Inclua em "certificacoes" todos os cursos e certificações do currículo."""
+
+
 def texto_docx(dados: bytes) -> str:
     with zipfile.ZipFile(io.BytesIO(dados)) as z:
         xml = z.read("word/document.xml").decode("utf-8", errors="replace")
@@ -558,42 +676,64 @@ def texto_docx(dados: bytes) -> str:
     return html.unescape(re.sub(r"<[^>]+>", "", xml)).strip()
 
 
-@https_fn.on_call(region=REGIAO, memory=options.MemoryOption.GB_1, timeout_sec=240, secrets=[ANTHROPIC_KEY])
-def importar_curriculo(req: https_fn.CallableRequest):
-    token = (req.auth.token if req.auth else {}) or {}
-    if str(token.get("email", "")).lower() not in ACESSO or not token.get("email_verified"):
-        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.PERMISSION_DENIED, "Sem acesso ao Minha Vaga.")
-    nome = str((req.data or {}).get("nome", "")).lower()
+
+def arquivo_partes(nome: str, dados: bytes, prompt: str):
+    if nome.endswith(".pdf"):
+        return [("arq", dados, "application/pdf"), prompt]
+    if nome.endswith(".docx"):
+        return [f"DOCUMENTO:\n{texto_docx(dados)[:20000]}", prompt]
+    if nome.endswith(".txt"):
+        try:
+            conteudo = dados.decode("utf-8")
+        except UnicodeDecodeError:
+            conteudo = dados.decode("latin-1")
+        return [f"DOCUMENTO:\n{conteudo[:20000]}", prompt]
+    for ext, mime in ((".jpg", "image/jpeg"), (".jpeg", "image/jpeg"), (".png", "image/png"), (".webp", "image/webp")):
+        if nome.endswith(ext):
+            return [("arq", dados, mime), prompt]
+    return None
+
+
+def receber_arquivo(req, tipos="PDF, DOCX ou TXT"):
+    nome = str((req.data or {}).get("nome", "")).lower()[:120]
     try:
         dados = base64.b64decode((req.data or {}).get("dados", ""), validate=True)
     except Exception:
         raise https_fn.HttpsError(https_fn.FunctionsErrorCode.INVALID_ARGUMENT, "Arquivo inválido.")
     if not dados or len(dados) > 5 * 1024 * 1024:
         raise https_fn.HttpsError(https_fn.FunctionsErrorCode.INVALID_ARGUMENT, "O arquivo precisa ter até 5 MB.")
+    return nome, dados
 
-    if nome.endswith(".pdf"):
-        partes = [("pdf", dados), PROMPT_CURRICULO]
-    elif nome.endswith(".docx"):
-        try:
-            partes = [f"CURRÍCULO:\n{texto_docx(dados)[:20000]}", PROMPT_CURRICULO]
-        except Exception:
-            raise https_fn.HttpsError(https_fn.FunctionsErrorCode.INVALID_ARGUMENT, "Não consegui abrir este .docx.")
-    elif nome.endswith(".txt"):
-        try:
-            conteudo = dados.decode("utf-8")
-        except UnicodeDecodeError:
-            conteudo = dados.decode("latin-1")
-        partes = [f"CURRÍCULO:\n{conteudo[:20000]}", PROMPT_CURRICULO]
-    else:
+
+def salvar_padrao(db, email, perfil, motivo: str, cv_texto: str = None):
+    """Monta o currículo padrão estruturado e guarda uma versão no histórico."""
+    try:
+        bruto, quem = gerar_texto(perfil, f"{REGRAS_VERDADE}\n\n{PROMPT_PADRAO.format(cargos=', '.join(perfil.get('cargos') or []) or 'os da experiência dela')}"
+                                         f"\n\nCURRÍCULO:\n{cv_texto or cv_completo(perfil)}", json_saida=True, temperatura=0.3)
+        doc, txt = limpar_doc("curriculo", ler_json(bruto))
+    except Exception as erro:
+        print(f"Currículo padrão não montado: {erro}")
+        return None
+    db.document(f"perfis/{email}").set({"padrao_doc": doc, "padrao_texto": txt, "padrao_em": firestore.SERVER_TIMESTAMP}, merge=True)
+    db.collection(f"contas/{email}/curriculos").add({"doc": doc, "texto": txt, "motivo": motivo, "ia": quem,
+                                                     "criado_em": firestore.SERVER_TIMESTAMP})
+    return {"doc": doc, "texto": txt}
+
+
+@https_fn.on_call(region=REGIAO, memory=options.MemoryOption.GB_1, timeout_sec=300, secrets=[ANTHROPIC_KEY])
+def importar_curriculo(req: https_fn.CallableRequest):
+    email = exigir(req)
+    nome, dados = receber_arquivo(req)
+    partes = arquivo_partes(nome, dados, PROMPT_CURRICULO) if not re.search(r"\.(jpe?g|png|webp)$", nome) else None
+    if not partes:
         raise https_fn.HttpsError(https_fn.FunctionsErrorCode.INVALID_ARGUMENT,
                                   "Use um arquivo PDF, DOCX ou TXT. Se for .doc antigo, salve como .docx ou PDF.")
-
     db = firestore.client()
-    perfil = get_perfil(db)
+    perfil = get_perfil(db, email)
     try:
         bruto, quem = gerar_texto(perfil, partes, json_saida=True, temperatura=0.2)
-        print(f"Currículo lido por {quem}")
-        r = json.loads(bruto[bruto.find("{"):bruto.rfind("}") + 1])
+        r = ler_json(bruto)
+        print(f"Currículo de {email} lido por {quem}")
     except Exception as erro:
         print(f"importar_curriculo falhou: {erro}")
         raise https_fn.HttpsError(https_fn.FunctionsErrorCode.UNAVAILABLE, "A IA não conseguiu ler o currículo. Tente de novo.")
@@ -605,9 +745,7 @@ def importar_curriculo(req: https_fn.CallableRequest):
             return padrao
 
     extraido = {
-        "nome": str(r.get("nome", ""))[:120],
-        "titulo": str(r.get("titulo", ""))[:80],
-        "cidade": str(r.get("cidade", ""))[:80],
+        "titulo": str(r.get("titulo", ""))[:80], "cidade": str(r.get("cidade", ""))[:80],
         "resumo": str(r.get("resumo", ""))[:500],
         "areas": [{"area": str(a.get("area", ""))[:60], "motivo": str(a.get("motivo", ""))[:300]}
                   for a in r.get("areas", []) if isinstance(a, dict)][:4],
@@ -618,11 +756,66 @@ def importar_curriculo(req: https_fn.CallableRequest):
     texto_cv = str(r.get("curriculo_texto", "")).strip()[:20000]
     if not texto_cv:
         raise https_fn.HttpsError(https_fn.FunctionsErrorCode.UNAVAILABLE, "Não encontrei texto no currículo.")
-    db.document("config/perfil").set({
-        "curriculo": texto_cv, "extraido": extraido, "arquivo": nome[:120],
-        "curriculo_em": firestore.SERVER_TIMESTAMP,
-    }, merge=["curriculo", "extraido", "arquivo", "curriculo_em"])
-    return {"curriculo": texto_cv, **extraido}
+    db.document(f"perfis/{email}").set({"curriculo": texto_cv, "extraido": extraido, "arquivo": nome,
+                                        "curriculo_em": firestore.SERVER_TIMESTAMP},
+                                       merge=["curriculo", "extraido", "arquivo", "curriculo_em"])
+    perfil.update({"curriculo": texto_cv})
+    padrao = salvar_padrao(db, email, perfil, f"Currículo enviado ({nome})")
+    return {"curriculo": texto_cv, **extraido, "padrao": padrao}
+
+
+PROMPT_CERTIFICADO = """Este é um certificado ou declaração de conclusão de curso. Leia e responda SOMENTE com um JSON válido:
+{"valido": true se for mesmo um certificado de conclusão, "aluno": "nome de quem concluiu",
+ "curso": "nome do curso", "instituicao": "instituição", "carga_horaria": "ex.: 16 horas, ou vazio",
+ "conclusao": "mês/ano de conclusão (mm/aaaa) ou vazio", "observacao": "algo estranho, ou vazio"}
+Curso que a pessoa diz ter concluído: {curso} — {instituicao}."""
+
+
+@https_fn.on_call(region=REGIAO, memory=options.MemoryOption.GB_1, timeout_sec=300, secrets=[ANTHROPIC_KEY])
+def registrar_certificado(req: https_fn.CallableRequest):
+    email = exigir(req)
+    nome, dados = receber_arquivo(req)
+    curso_app = str((req.data or {}).get("curso", ""))[:160]
+    inst_app = str((req.data or {}).get("instituicao", ""))[:120]
+    id_app = str((req.data or {}).get("cursoId", ""))[:10]
+    partes = arquivo_partes(nome, dados, PROMPT_CERTIFICADO.replace("{curso}", curso_app).replace("{instituicao}", inst_app))
+    if not partes:
+        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.INVALID_ARGUMENT, "Envie o certificado em PDF ou foto (JPG ou PNG).")
+    db = firestore.client()
+    perfil = get_perfil(db, email)
+    try:
+        bruto, _ = gerar_texto(perfil, partes, json_saida=True, temperatura=0)
+        c = ler_json(bruto)
+    except Exception as erro:
+        print(f"registrar_certificado falhou: {erro}")
+        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.UNAVAILABLE, "A IA não conseguiu ler o certificado. Tente de novo.")
+    if not c.get("valido"):
+        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.INVALID_ARGUMENT,
+                                  "Não parece um certificado de conclusão. " + str(c.get("observacao", ""))[:200])
+    cert = {"curso": str(c.get("curso") or curso_app)[:160], "instituicao": str(c.get("instituicao") or inst_app)[:120],
+            "carga_horaria": str(c.get("carga_horaria", ""))[:40], "conclusao": str(c.get("conclusao", ""))[:20],
+            "aluno": str(c.get("aluno", ""))[:120], "curso_app": id_app, "arquivo": nome,
+            "registrado_em": agora_br().isoformat(timespec="minutes")}
+    certs = [x for x in perfil.get("certificados") or [] if normalizar(x.get("curso", "")) != normalizar(cert["curso"])] + [cert]
+    db.document(f"perfis/{email}").set({"certificados": certs}, merge=True)
+    perfil["certificados"] = certs
+
+    # Nova versão do currículo padrão: acrescenta a certificação sem refazer o resto
+    padrao = perfil.get("padrao_doc")
+    linha = f"{cert['curso']} — {cert['instituicao']}" + (f", {cert['carga_horaria']}" if cert["carga_horaria"] else "") \
+        + (f" ({cert['conclusao']})" if cert["conclusao"] else "")
+    if padrao:
+        padrao = dict(padrao)
+        lista = [x for x in padrao.get("certificacoes") or [] if normalizar(cert["curso"]) not in normalizar(x)]
+        padrao["certificacoes"] = (lista + [linha])[-10:]
+        doc, txt = limpar_doc("curriculo", padrao)
+        db.document(f"perfis/{email}").set({"padrao_doc": doc, "padrao_texto": txt, "padrao_em": firestore.SERVER_TIMESTAMP}, merge=True)
+        db.collection(f"contas/{email}/curriculos").add({"doc": doc, "texto": txt, "motivo": f"Curso concluído: {cert['curso']}",
+                                                         "criado_em": firestore.SERVER_TIMESTAMP})
+        nova = {"doc": doc, "texto": txt}
+    else:
+        nova = salvar_padrao(db, email, perfil, f"Curso concluído: {cert['curso']}")
+    return {"certificado": cert, "padrao": nova}
 
 
 # ---------------------------------------------------------------------------
@@ -631,9 +824,8 @@ def importar_curriculo(req: https_fn.CallableRequest):
 @scheduler_fn.on_schedule(schedule="7 9 * * *", timezone=FUSO, region=REGIAO)
 def lembrar_followup(event: scheduler_fn.ScheduledEvent) -> None:
     db = firestore.client()
-    hoje = datetime.now(timezone(timedelta(hours=-3))).date()
-    for u in db.collection("usuarios").stream():
-        d = u.to_dict() or {}
+    hoje = agora_br().date()
+    for email, d in contas_ativas(db):
         st, dt, lemb, tokens = d.get("st", {}), d.get("dt", {}), d.get("lemb", {}), d.get("tokens", [])
         if not tokens:
             continue
@@ -642,33 +834,32 @@ def lembrar_followup(event: scheduler_fn.ScheduledEvent) -> None:
             if etapa != "cand" or lemb.get(vid) or not dt.get(vid):
                 continue
             try:
-                dias = (hoje - datetime.strptime(dt[vid][:10], "%Y-%m-%d").date()).days
+                if (hoje - datetime.strptime(dt[vid][:10], "%Y-%m-%d").date()).days >= 7:
+                    parados.append(vid)
             except ValueError:
                 continue
-            if dias >= 7:
-                parados.append(vid)
         if not parados:
             continue
-        primeira = db.document(f"vagas/{parados[0]}").get().to_dict() or {}
+        primeira = db.document(f"contas/{email}/vagas/{parados[0]}").get().to_dict() or {}
         titulo = "Hora de dar retorno" if len(parados) == 1 else f"{len(parados)} candidaturas sem resposta"
         corpo = (f"Faz uma semana que você se candidatou a {primeira.get('cargo', 'uma vaga')}. "
                  "Que tal mandar uma mensagem para a empresa?")
-        msg = messaging.MulticastMessage(
-            tokens=tokens, notification=messaging.Notification(title=titulo, body=corpo[:180]),
-            webpush=messaging.WebpushConfig(fcm_options=messaging.WebpushFCMOptions(link=URL_APP + "#candidaturas")))
-        messaging.send_each_for_multicast(msg)
-        u.reference.set({"lemb": {vid: hoje.isoformat() for vid in parados}}, merge=True)
+        avisar(db, email, titulo, corpo[:180], URL_APP + "#candidaturas")
+        db.document(f"contas/{email}").set({"lemb": {vid: hoje.isoformat() for vid in parados}}, merge=True)
 
 
 @scheduler_fn.on_schedule(schedule="0 3 * * 0", timezone=FUSO, region=REGIAO)
 def limpar_vagas_antigas(event: scheduler_fn.ScheduledEvent) -> None:
     db = firestore.client()
     limite = (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%Y-%m-%d")
-    antigas = db.collection("vagas").where("data", "<", limite).limit(400).stream()
-    lote, n = db.batch(), 0
-    for doc in antigas:
-        lote.delete(doc.reference)
-        n += 1
-    if n:
+    n = 0
+    for email, d in contas_ativas(db):
+        acompanhadas = set((d.get("st") or {}).keys())
+        lote = db.batch()
+        for doc in db.collection(f"contas/{email}/vagas").where("data", "<", limite).limit(400).stream():
+            if doc.id in acompanhadas:  # mantém as vagas que a pessoa está acompanhando
+                continue
+            lote.delete(doc.reference)
+            n += 1
         lote.commit()
     print(f"{n} vagas antigas apagadas")

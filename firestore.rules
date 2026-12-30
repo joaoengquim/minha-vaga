@@ -2,41 +2,49 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // E-mails que podem usar o app (com e-mail confirmado).
-    // A mesma lista está em functions/main.py (ACESSO).
-    function permitido() {
+    // Controle de usuários: cada pessoa tem uma conta em contas/{email}.
+    // Só entra quem tem conta ativa e e-mail confirmado. O master gerencia as contas.
+    function eu() { return request.auth.token.email.lower(); }
+    function contaDe(e) { return get(/databases/$(database)/documents/contas/$(e)).data; }
+    function logado() {
       return request.auth != null
         && request.auth.token.email_verified == true
-        && request.auth.token.email.lower() in [
-          'joaoengquim@gmail.com',
-          'lizandradias2@hotmail.com'
-        ];
+        && exists(/databases/$(database)/documents/contas/$(eu()))
+        && contaDe(eu()).get('ativo', true) == true;
     }
+    function master() { return logado() && contaDe(eu()).get('papel', '') == 'master'; }
+    function dono(e) { return logado() && eu() == e; }
 
-    // Vagas: só as funções gravam; quem está na lista lê
-    match /vagas/{id} {
-      allow read: if permitido();
-      allow write: if false;
-    }
+    match /contas/{e} {
+      allow read: if dono(e) || master();
+      allow create, delete: if master() && e != eu();
+      // A pessoa só mexe no próprio andamento; nome, papel e acesso são do master
+      allow update: if master()
+        || (dono(e) && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['st', 'notes', 'cur', 'dt', 'hist', 'tokens']));
 
-    // Perfil de busca (cargos, cidade, palavras-chave, currículo): editado na aba Perfil
-    match /config/{doc} {
-      allow read, write: if permitido();
-    }
-
-    // Andamento, aparelhos para aviso e materiais gerados: cada pessoa só vê o próprio
-    match /usuarios/{uid} {
-      allow read, write: if permitido() && request.auth.uid == uid;
-      match /{sub=**} {
-        allow read: if permitido() && request.auth.uid == uid;
+      // Vagas, materiais gerados e versões do currículo: gravados só pelas funções
+      match /{sub}/{id} {
+        allow read: if dono(e) || master();
         allow write: if false;
       }
     }
 
-    // Controle interno da coleta
+    // Perfil de busca e currículo de cada pessoa
+    match /perfis/{e} {
+      allow read: if dono(e) || master();
+      allow write: if dono(e) || master();
+    }
+
+    // Controle interno
     match /sistema/{doc} {
-      allow read: if permitido();
+      allow read: if master();
       allow write: if false;
     }
+
+    // Coleções de antes do controle de usuários (migradas): ninguém acessa pelo app
+    match /vagas/{id} { allow read, write: if false; }
+    match /config/{id} { allow read, write: if false; }
+    match /usuarios/{id=**} { allow read, write: if false; }
   }
 }
