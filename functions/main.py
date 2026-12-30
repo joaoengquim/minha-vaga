@@ -29,6 +29,7 @@ from datetime import datetime, timedelta, timezone
 
 from firebase_admin import firestore, initialize_app, messaging
 from firebase_functions import firestore_fn, https_fn, options, scheduler_fn
+from firebase_functions.params import SecretParam
 
 initialize_app()
 
@@ -45,6 +46,12 @@ ACESSO = {"joaoengquim@gmail.com", "lizandradias2@hotmail.com"}
 
 # Modelos de IA, em ordem de preferência. O perfil pode trocar o primeiro.
 MODELOS = ["gemini-3.5-flash", "gemini-3.8-flash"]
+
+# Claude (API da Anthropic, créditos mensais do plano Team) escreve os textos e lê o currículo.
+# A chave fica no Secret Manager com o nome ANTHROPIC_API_KEY. Se o Claude falhar
+# (sem chave, sem créditos no mês ou fora do ar), o Gemini assume.
+CLAUDE_MODELO = "claude-sonnet-5-5"
+ANTHROPIC_KEY = SecretParam("ANTHROPIC_API_KEY")
 
 # ---------------------------------------------------------------------------
 # Perfil padrão
@@ -214,6 +221,9 @@ def gerar(perfil, prompt, json_saida: bool = False, temperatura: float = 0.4) ->
     from google.genai import types
 
     cliente = genai.Client(vertexai=True, project=PROJETO, location="global")
+    if isinstance(prompt, list):
+        prompt = [types.Part.from_bytes(data=p[1], mime_type="application/pdf")
+                  if isinstance(p, tuple) and p[0] == "pdf" else p for p in prompt]
     config = types.GenerateContentConfig(
         temperature=temperatura,
         response_mime_type="application/json" if json_saida else "text/plain",
@@ -228,6 +238,39 @@ def gerar(perfil, prompt, json_saida: bool = False, temperatura: float = 0.4) ->
             ultimo_erro = erro
             print(f"Modelo {modelo} falhou: {erro}")
     raise RuntimeError(f"Nenhum modelo de IA respondeu: {ultimo_erro}")
+
+
+def gerar_claude(partes, json_saida: bool = False, temperatura: float = 0.4, max_tokens: int = 6000) -> str:
+    import anthropic
+
+    chave = (ANTHROPIC_KEY.value or "").strip()
+    if not chave:
+        raise RuntimeError("chave ANTHROPIC_API_KEY ausente")
+    if not isinstance(partes, list):
+        partes = [partes]
+    conteudo = []
+    for p in partes:
+        if isinstance(p, tuple) and p[0] == "pdf":
+            conteudo.append({"type": "document", "source": {
+                "type": "base64", "media_type": "application/pdf",
+                "data": base64.b64encode(p[1]).decode()}})
+        else:
+            conteudo.append({"type": "text", "text": str(p)})
+    if json_saida:
+        conteudo.append({"type": "text", "text": "Responda somente com o JSON, sem nenhum texto antes ou depois."})
+    cliente = anthropic.Anthropic(api_key=chave, max_retries=2, timeout=150)
+    resp = cliente.messages.create(model=CLAUDE_MODELO, max_tokens=max_tokens, temperature=temperatura,
+                                   messages=[{"role": "user", "content": conteudo}])
+    return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
+
+
+def gerar_texto(perfil, partes, json_saida: bool = False, temperatura: float = 0.4):
+    """Usa o Claude; se ele não responder, usa o Gemini. Devolve (texto, quem_gerou)."""
+    try:
+        return gerar_claude(partes, json_saida, temperatura), "claude"
+    except Exception as erro:
+        print(f"Claude indisponível ({erro}); usando Gemini.")
+        return gerar(perfil, partes, json_saida, temperatura), "gemini"
 
 
 PROMPT_ANALISE = """Você ajuda uma candidata a emprego no Brasil. Compare a vaga com o currículo dela e responda
@@ -358,7 +401,7 @@ e 3 cuidados finais. Texto simples, com numeração.""",
 }
 
 
-@https_fn.on_call(region=REGIAO, memory=options.MemoryOption.MB_512, timeout_sec=120)
+@https_fn.on_call(region=REGIAO, memory=options.MemoryOption.MB_512, timeout_sec=180, secrets=[ANTHROPIC_KEY])
 def gerar_material(req: https_fn.CallableRequest):
     token = (req.auth.token if req.auth else {}) or {}
     email = str(token.get("email", "")).lower()
@@ -381,13 +424,14 @@ def gerar_material(req: https_fn.CallableRequest):
               f"VAGA: {vaga.get('cargo', '')} — {vaga.get('empresa', '')} — {vaga.get('local', '')}\n"
               f"ANÚNCIO:\n{(vaga.get('desc') or '')[:3500]}")
     try:
-        saida = gerar(perfil, prompt, temperatura=0.5).strip()
+        saida, quem = gerar_texto(perfil, prompt, temperatura=0.5)
+        saida = saida.strip()
     except Exception as erro:
         print(f"gerar_material falhou: {erro}")
         raise https_fn.HttpsError(https_fn.FunctionsErrorCode.UNAVAILABLE, "A IA não respondeu. Tente de novo.")
     db.document(f"usuarios/{req.auth.uid}/materiais/{vaga_id}_{tipo}").set(
-        {"texto": saida, "tipo": tipo, "vaga": vaga_id, "criado_em": firestore.SERVER_TIMESTAMP})
-    return {"texto": saida}
+        {"texto": saida, "tipo": tipo, "vaga": vaga_id, "ia": quem, "criado_em": firestore.SERVER_TIMESTAMP})
+    return {"texto": saida, "ia": quem}
 
 
 # ---------------------------------------------------------------------------
@@ -418,10 +462,8 @@ def texto_docx(dados: bytes) -> str:
     return html.unescape(re.sub(r"<[^>]+>", "", xml)).strip()
 
 
-@https_fn.on_call(region=REGIAO, memory=options.MemoryOption.GB_1, timeout_sec=180)
+@https_fn.on_call(region=REGIAO, memory=options.MemoryOption.GB_1, timeout_sec=240, secrets=[ANTHROPIC_KEY])
 def importar_curriculo(req: https_fn.CallableRequest):
-    from google.genai import types
-
     token = (req.auth.token if req.auth else {}) or {}
     if str(token.get("email", "")).lower() not in ACESSO or not token.get("email_verified"):
         raise https_fn.HttpsError(https_fn.FunctionsErrorCode.PERMISSION_DENIED, "Sem acesso ao Minha Vaga.")
@@ -434,7 +476,7 @@ def importar_curriculo(req: https_fn.CallableRequest):
         raise https_fn.HttpsError(https_fn.FunctionsErrorCode.INVALID_ARGUMENT, "O arquivo precisa ter até 5 MB.")
 
     if nome.endswith(".pdf"):
-        partes = [types.Part.from_bytes(data=dados, mime_type="application/pdf"), PROMPT_CURRICULO]
+        partes = [("pdf", dados), PROMPT_CURRICULO]
     elif nome.endswith(".docx"):
         try:
             partes = [f"CURRÍCULO:\n{texto_docx(dados)[:20000]}", PROMPT_CURRICULO]
@@ -453,7 +495,8 @@ def importar_curriculo(req: https_fn.CallableRequest):
     db = firestore.client()
     perfil = get_perfil(db)
     try:
-        bruto = gerar(perfil, partes, json_saida=True, temperatura=0.2)
+        bruto, quem = gerar_texto(perfil, partes, json_saida=True, temperatura=0.2)
+        print(f"Currículo lido por {quem}")
         r = json.loads(bruto[bruto.find("{"):bruto.rfind("}") + 1])
     except Exception as erro:
         print(f"importar_curriculo falhou: {erro}")

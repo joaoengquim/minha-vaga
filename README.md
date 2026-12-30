@@ -71,6 +71,14 @@ Para rodar uma coleta na hora: Google Cloud Console > Cloud Scheduler > `firebas
 
 Para trocar o modelo de IA, mude a lista `MODELOS` em `functions/main.py` (ou o campo `modelo` em `config/perfil`).
 
+## IA: Claude e Gemini
+
+- **Gemini** (Vertex AI do próprio projeto, sem chave) faz a análise das vagas, que é o volume diário.
+- **Claude** (API da Anthropic, usando os créditos mensais do plano Team) escreve currículo sob medida, carta e preparação para entrevista, e lê o currículo enviado na aba Perfil. Se o Claude falhar (créditos do mês acabaram, chave ausente, fora do ar), o Gemini assume sozinho.
+- A chave do Claude fica no Google Cloud > Segurança > **Secret Manager**, com o nome `ANTHROPIC_API_KEY`. Nunca coloque a chave no código ou no GitHub.
+- Modelo do Claude: `CLAUDE_MODELO` em `functions/main.py`.
+
+
 ## Atenção
 
 - LinkedIn e Glassdoor costumam bloquear acessos de servidores na nuvem. Se os registros mostrarem erro 403 ou 429 nesses sites, o Indeed continua funcionando; para os outros, só com um serviço de proxy (parâmetro `proxies` em `buscar()`).
