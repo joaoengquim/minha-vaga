@@ -1,0 +1,24 @@
+# Diagnóstico manual: confere as vagas fora da área (só contagens) e, se pedido, apaga.
+name: Diagnóstico de vagas
+on:
+  workflow_dispatch:
+    inputs:
+      limpar:
+        description: "Apagar as vagas fora da área (1 = sim)"
+        default: "0"
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q firebase-admin firebase-functions google-cloud-firestore
+      - name: Credenciais
+        run: echo '${{ secrets.FIREBASE_SERVICE_ACCOUNT }}' > "$RUNNER_TEMP/sa.json"
+      - name: Diagnóstico
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
+          GOOGLE_CLOUD_PROJECT: minha-vaga-77daa
+          LIMPAR: ${{ inputs.limpar }}
+        run: python .github/scripts/diag_local.py
