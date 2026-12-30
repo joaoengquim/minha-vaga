@@ -467,10 +467,20 @@ def gerar_claude(partes, json_saida: bool = False, temperatura: float = 0.4, max
     if json_saida:
         conteudo.append({"type": "text", "text": "Responda somente com o JSON, sem nenhum texto antes ou depois."})
     cliente = anthropic.Anthropic(api_key=chave, max_retries=2, timeout=150)
-    # a biblioteca anthropic 2.x não aceita mais "temperature": o modelo usa o padrão dele
-    resp = cliente.messages.create(model=modelo, max_tokens=max_tokens,
-                                   messages=[{"role": "user", "content": conteudo}])
-    return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
+    # a biblioteca anthropic 2.x não aceita "temperature"; o raciocínio vem ligado por padrão e gastaria
+    # o limite de tokens antes do texto, então pedimos sem raciocínio (ou esforço baixo, se o modelo exigir)
+    msgs = [{"role": "user", "content": conteudo}]
+    try:
+        resp = cliente.messages.create(model=modelo, max_tokens=max_tokens, messages=msgs, thinking={"type": "disabled"})
+    except anthropic.BadRequestError as erro:
+        print(f"Claude sem 'thinking disabled' ({erro}); tentando com esforço baixo.")
+        resp = cliente.messages.create(model=modelo, max_tokens=max_tokens * 3, messages=msgs,
+                                       output_config={"effort": "low"})
+    texto_resp = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
+    if not texto_resp.strip():
+        raise RuntimeError(f"Claude não devolveu texto (stop_reason={resp.stop_reason}, "
+                           f"blocos={[getattr(b, 'type', '?') for b in resp.content]})")
+    return texto_resp
 
 
 def gerar_texto(perfil, partes, json_saida: bool = False, temperatura: float = 0.4, max_tokens: int = 6000):
