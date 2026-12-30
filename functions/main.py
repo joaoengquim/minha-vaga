@@ -303,7 +303,7 @@ def limpar_fora_da_area(db, perfis):
         for doc in docs:
             if doc.id in acompanhadas:
                 vv = doc.to_dict() or {}
-                vistas.add((normalizar(vv.get("cargo", "")), normalizar(vv.get("empresa", "")), normalizar(vv.get("local", ""))))
+                vistas.add((normalizar(vv.get("cargo", "")).strip(), normalizar(vv.get("empresa", "")).strip()))
         for doc in docs:
             v = doc.to_dict() or {}
             if doc.id in acompanhadas:
@@ -312,7 +312,7 @@ def limpar_fora_da_area(db, perfis):
             cid = cidade_base(perfil)
             fora_ia = ia.get("modalidade") in ("Híbrido", "Presencial") and cid and cid not in normalizar(
                 f"{ia.get('cidade', '')} {v.get('local', '')}")
-            chave = (normalizar(v.get("cargo", "")), normalizar(v.get("empresa", "")), normalizar(v.get("local", "")))
+            chave = (normalizar(v.get("cargo", "")).strip(), normalizar(v.get("empresa", "")).strip())
             repetida = chave in vistas
             vistas.add(chave)
             if repetida or fora_ia or not local_ok(perfil, v.get("cargo", ""), v.get("local", ""), v.get("desc", ""), v.get("remota"))[0]:
