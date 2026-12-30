@@ -1,0 +1,33 @@
+# Dispara a coleta de vagas fora do horário (não muda o agendamento automático das manhãs).
+name: Disparar coleta agora
+on:
+  workflow_dispatch:
+    inputs:
+      rodadas:
+        description: "Quantas rodadas (cada uma faz 5 buscas)"
+        default: "4"
+jobs:
+  coleta:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Rodadas
+        run: |
+          JOB=$(gcloud scheduler jobs list --location=southamerica-east1 --project=minha-vaga-77daa --format='value(name)' | grep coletar_vagas | head -1)
+          echo "Tarefa: ${JOB##*/}"
+          for i in $(seq 1 ${{ inputs.rodadas }}); do
+            gcloud scheduler jobs run "$JOB" --location=southamerica-east1 --project=minha-vaga-77daa && echo "rodada $i disparada"
+            sleep 150
+          done
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q firebase-admin firebase-functions google-cloud-firestore
+      - name: Resultado (só contagens)
+        env:
+          GOOGLE_CLOUD_PROJECT: minha-vaga-77daa
+          LIMPAR: "0"
+        run: python .github/scripts/diag_local.py
