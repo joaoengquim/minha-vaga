@@ -1,0 +1,19 @@
+# Lê os registros recentes das funções (e-mails mascarados, porque o repositório é público).
+name: Ler registros
+on:
+  workflow_dispatch:
+    inputs:
+      filtro:
+        description: "Texto a procurar"
+        default: "Claude falhou"
+jobs:
+  logs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - run: |
+          gcloud logging read "textPayload:\"${{ inputs.filtro }}\"" --project=minha-vaga-77daa --freshness=6h --limit=10 \
+            --format='value(timestamp,textPayload)' | sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/***@***/g; s/sk-ant-[A-Za-z0-9_-]+/***/g' | cut -c1-600
