@@ -1452,7 +1452,7 @@ async function startLive(){
   db = firebase.firestore();
   fns = firebase.app().functions('southamerica-east1');
   try { if ('serviceWorker' in navigator) swReg = await navigator.serviceWorker.register('sw.js'); } catch (e) { console.warn('Service worker', e); }
-  await iniciarMensagens();
+  iniciarMensagens().catch(e => console.warn('Avisos indisponíveis', e));
   const auth = firebase.auth();
   auth.languageCode = 'pt';
   const msg = t => $('loginErr').textContent = t;
