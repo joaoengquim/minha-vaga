@@ -108,12 +108,12 @@ a{color:inherit}
 </style>
 <nav class="tabs" aria-label="Seções">
   <div class="wrap" role="tablist">
-    <button class="tab" role="tab" id="t-perfil" data-v="perfil">Perfil</button>
-    <button class="tab" role="tab" id="t-vagas" data-v="vagas">Vagas</button>
-    <button class="tab" role="tab" id="t-candidaturas" data-v="candidaturas">Candidaturas<span class="n" id="nApp">0</span></button>
-    <button class="tab" role="tab" id="t-curriculo" data-v="curriculo">Currículo</button>
-    <button class="tab" role="tab" id="t-cursos" data-v="cursos">Cursos grátis</button>
-    <button class="tab" role="tab" id="t-admin" data-v="admin" hidden>Admin</button>
+    <button class="tab" role="tab" id="t-perfil" data-v="perfil"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0"/></svg><span class="tl">Perfil</span></button>
+    <button class="tab" role="tab" id="t-vagas" data-v="vagas"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16v11H4zM9 8V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M4 13h16"/></svg><span class="tl">Vagas</span></button>
+    <button class="tab" role="tab" id="t-candidaturas" data-v="candidaturas"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l2.5 2.5L16 9M5 4h14v16H5z"/></svg><span class="tl"><span class="lg">Candidaturas</span><span class="sm">Candidat.</span></span><span class="n" id="nApp" data-z="1">0</span></button>
+    <button class="tab" role="tab" id="t-curriculo" data-v="curriculo"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"/></svg><span class="tl">Currículo</span></button>
+    <button class="tab" role="tab" id="t-cursos" data-v="cursos"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 9l10-5 10 5-10 5zM6 11v5c3 2.5 9 2.5 12 0v-5"/></svg><span class="tl"><span class="lg">Cursos grátis</span><span class="sm">Cursos</span></span></button>
+    <button class="tab" role="tab" id="t-admin" data-v="admin" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3.5 8-7 10-3.5-2-7-5-7-10V6z M9.5 12l2 2 3.5-3.5"/></svg><span class="tl">Admin</span></button>
   </div>
 </nav>
 <p class="wrap demo" id="demoNote">Demo com 60 vagas reais da busca de 17/12/2026. O andamento fica salvo só neste navegador; as três primeiras vagas já vêm marcadas como “Interessante” de exemplo.</p>
@@ -145,6 +145,52 @@ select{min-height:44px;border:1.5px solid var(--line);border-radius:12px;backgro
 .line2{display:flex;justify-content:space-between;gap:10px;margin-top:10px;font-size:14px;color:var(--muted);flex-wrap:wrap}
 .line2 b{color:var(--ink)}
 .empty{padding:48px 20px;text-align:center;color:var(--muted);background:var(--ivory);border-radius:18px}
+
+/* abas com ícones; no celular viram barra fixa embaixo */
+.tab{display:inline-flex;align-items:center;gap:8px;position:relative}
+.tab .ic{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.tab .sm{display:none}
+.tab .n[data-z]{display:none}
+.profsum:empty{display:none}
+details.cvtxt summary{list-style:none;gap:8px}
+details.cvtxt summary::-webkit-details-marker{display:none}
+details.cvtxt summary::before{content:"";width:9px;height:9px;border-right:2.2px solid currentColor;border-bottom:2.2px solid currentColor;transform:rotate(-45deg);transition:transform .2s;margin-right:4px}
+details.cvtxt[open] summary::before{transform:rotate(45deg)}
+@media(max-width:820px){
+  body{padding-bottom:calc(68px + env(safe-area-inset-bottom))}
+  .tabs{position:fixed;top:auto;bottom:0;left:0;right:0;z-index:15;background:var(--ink);border:0;box-shadow:0 -6px 20px rgba(0,0,0,.18);padding-bottom:env(safe-area-inset-bottom)}
+  .tabs .wrap{padding-inline:4px;gap:0;overflow:visible}
+  .tab{flex:1 1 0;min-width:0;flex-direction:column;justify-content:center;gap:3px;min-height:62px;padding:6px 2px;border:0;color:rgba(231,228,216,.62);font-size:11px;font-weight:700}
+  .tab .ic{width:24px;height:24px}
+  .tab .lg{display:none}.tab .sm{display:inline}
+  .tab .tl{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+  .tab[aria-selected=true]{color:var(--gold)}
+  .tab[aria-selected=true]::before{content:"";position:absolute;top:0;left:22%;right:22%;height:3px;border-radius:0 0 3px 3px;background:var(--gold)}
+  .tab .n{position:absolute;top:6px;left:calc(50% + 6px);margin:0;min-width:18px;line-height:18px;font-size:10.5px;padding:0 5px;background:var(--gold);color:var(--ink)}
+  .toast{bottom:calc(82px + env(safe-area-inset-bottom))}
+  main{padding-top:18px}
+}
+/* caixas */
+.panel,.cvprev,.it,.card{box-shadow:0 1px 2px rgba(38,41,46,.04),0 8px 22px rgba(38,41,46,.05)}
+.panel.dark{box-shadow:0 10px 26px rgba(77,75,54,.25)}
+@media(max-width:820px){
+  .panel,.cvprev{padding:18px;border-radius:16px}
+  .panel h2{font-size:18px}
+  .prof,.cvgrid,.admtop{gap:12px}
+  .card{padding:14px;border-radius:16px;grid-template-columns:54px minmax(0,1fr);gap:12px}
+  .ring{width:54px;height:54px}
+}
+/* seções que recolhem e expandem */
+.fold>.fh{display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent}
+.fold>.fh::after{content:"";flex:none;width:30px;height:30px;border-radius:50%;background:var(--ivory) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 9l6 6 6-6' fill='none' stroke='%2326292E' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/18px no-repeat;transition:transform .2s}
+.panel.dark.fold>.fh::after{background-color:rgba(231,228,216,.16);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 9l6 6 6-6' fill='none' stroke='%23E7E4D8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+.fold.closed>.fh::after{transform:rotate(-90deg)}
+.fold.closed>:not(.fh){display:none!important}
+.fold.closed>.fh{margin-bottom:0!important}
+.fold>.fh:focus-visible{outline:3px solid var(--gold);outline-offset:4px;border-radius:6px}
+.side>section.fold{background:#fff;border:1px solid var(--line);border-radius:16px;padding:14px 16px;box-shadow:0 1px 2px rgba(38,41,46,.04),0 8px 22px rgba(38,41,46,.05);margin-bottom:12px}
+.side>section.fold>.fh{margin:0 0 10px}
+.side .fh .cnt{font:600 13px Manrope,sans-serif;color:var(--muted);margin-left:auto}
 </style>
 <main class="wrap">
   <section class="view" id="v-vagas" aria-labelledby="t-vagas">
@@ -204,7 +250,7 @@ select{min-height:44px;border:1.5px solid var(--line);border-radius:12px;backgro
   <section class="view" id="v-candidaturas" aria-labelledby="t-candidaturas" hidden>
     <div id="follow"></div>
     <div class="board" id="board"></div>
-    <section class="busca" aria-labelledby="stTitle">
+    <section class="busca fold" data-fold="busca" aria-labelledby="stTitle">
       <h2 id="stTitle">Como está a busca</h2>
       <div class="kpis" id="kpis"></div>
       <div class="charts">
@@ -300,7 +346,7 @@ details.cvtxt summary{cursor:pointer;font-weight:700;min-height:44px;display:fle
 </style>
   <section class="view" id="v-perfil" aria-labelledby="t-perfil" hidden>
     <div class="prof">
-      <div class="panel wide">
+      <div class="panel wide fold" data-fold="cv">
         <h2>Seu currículo</h2>
         <p class="small">Envie o currículo em PDF, DOCX ou TXT. A IA lê o arquivo, preenche o perfil de busca, sugere áreas e cargos, e passa a usar estas informações para analisar as vagas e preparar candidaturas.</p>
         <label class="drop" for="cvFile" id="cvDrop">
@@ -317,8 +363,8 @@ details.cvtxt summary{cursor:pointer;font-weight:700;min-height:44px;display:fle
           <div class="acts2"><button class="btn gold" type="button" id="cvSave">Salvar texto</button></div>
         </details>
       </div>
-      <div class="panel profsum" id="profSum"></div>
-      <form class="panel dark pform" id="pForm">
+      <div class="panel profsum fold" data-fold="resumo" id="profSum"></div>
+      <form class="panel dark pform fold" data-fold="procura" data-f id="pForm">
         <h2>O que o Minha Vaga procura</h2>
         <label for="pCargos">Cargos (um por linha)</label>
         <textarea id="pCargos" rows="6"></textarea>
@@ -333,7 +379,7 @@ details.cvtxt summary{cursor:pointer;font-weight:700;min-height:44px;display:fle
         <div class="acts2"><button class="btn gold" type="submit">Salvar perfil</button></div>
         <p class="pmsg" id="pMsg" role="status"></p>
       </form>
-      <div class="panel">
+      <div class="panel fold" data-fold="avisos" data-f>
         <h2>Avisos e app no celular</h2>
         <p>Receba um aviso quando surgir uma vaga com nota alta e um lembrete quando uma candidatura passar de 7 dias sem resposta.</p>
         <div class="acts2"><button class="btn dark" type="button" id="pushBtn">Ativar avisos neste aparelho</button><button class="btn ghost" type="button" id="installBtn" hidden>Instalar o app</button></div>
@@ -385,16 +431,16 @@ dialog.dlg::backdrop{background:rgba(38,41,46,.5)}
 </style>
   <section class="view" id="v-curriculo" aria-labelledby="t-curriculo" hidden>
     <div class="cvgrid">
-      <div class="cvprev">
+      <div class="cvprev fold" data-fold="padrao">
         <h2 style="font-size:22px;font-weight:600;margin:0">Currículo padrão</h2>
         <p class="small" id="cvPadInfo" style="margin:4px 0 0"></p>
         <div class="da" style="margin-top:12px"><button class="btn dark" id="padPdf">Baixar PDF</button><button class="btn dark" id="padDocx">Baixar Word (.docx)</button><button class="btn ghost" id="padNovo">Enviar novo currículo</button></div>
         <div class="matout" id="padOut"></div>
       </div>
       <div class="side">
-        <section><h2>Cursos e certificados</h2><div class="lst" id="certList"></div></section>
-        <section><h2>Versões do currículo padrão</h2><div class="lst" id="padHist"></div></section>
-        <section><h2>Versões feitas para vagas</h2><div class="lst" id="vagaVers"></div></section>
+        <section class="fold" data-fold="certs"><h2>Cursos e certificados</h2><div class="lst" id="certList"></div></section>
+        <section class="fold" data-fold="hist" data-f><h2>Versões do currículo padrão</h2><div class="lst" id="padHist"></div></section>
+        <section class="fold" data-fold="vers"><h2>Versões feitas para vagas</h2><div class="lst" id="vagaVers"></div></section>
       </div>
     </div>
   </section>
@@ -406,7 +452,7 @@ dialog.dlg::backdrop{background:rgba(38,41,46,.5)}
         <p class="small" style="margin:0 0 12px">Só você (master) vê esta área. O nome de cada pessoa vem daqui; o resto do perfil vem do currículo dela.</p>
         <div style="overflow-x:auto" id="admUsers"></div>
       </div>
-      <form class="panel admform" id="admForm">
+      <form class="panel admform fold" data-fold="novo" data-f id="admForm">
         <h2>Novo usuário</h2>
         <label for="aNome">Nome</label><input id="aNome" type="text" required>
         <label for="aEmail">E-mail (Google ou o que ela vai usar para criar a conta)</label><input id="aEmail" type="email" required>
@@ -670,7 +716,7 @@ function renderHero(){
   $('sub').textContent = top ? top + (top > 1 ? ' vagas combinam muito' : ' vaga combina muito') + ' com o seu perfil. Comece por elas.' : 'Nenhuma vaga muito compatível agora. Vale olhar as compatíveis.';
   $('sTotal').textContent = JOBS.length; $('sTop').textContent = top; $('sApp').textContent = app;
   $('sInt').textContent = JOBS.filter(j => stOf(j.id) === 'ent').length;
-  $('nApp').textContent = JOBS.filter(j => COLS.some(c => c[0] === stOf(j.id))).length;
+  { const n = JOBS.filter(j => COLS.some(c => c[0] === stOf(j.id))).length; $('nApp').textContent = n; if (n) delete $('nApp').dataset.z; else $('nApp').dataset.z = 1; }
   const b = JOBS.filter(j => stOf(j.id) !== 'desc' && !j.warn.includes('Exclusiva para PCD')).sort((a,b) => b.nota - a.nota)[0];
   $('best').innerHTML = b ? `<small>Melhor vaga para você agora</small><h2>${esc(b.cargo)}</h2><div class="co">${esc(b.empresa)}</div>
     <div class="meta"><span class="pill">${esc(b.city)}</span><span class="pill">${esc(b.mod === '?' ? 'Modalidade a confirmar' : b.mod)}</span><span class="pill">${esc(salary(b))}</span></div>
@@ -1082,7 +1128,7 @@ document.addEventListener('click', e => {
   const s = e.target.closest('[data-st]'); if (s && openId) { setStatus(openId, s.dataset.st); return; }
   const m = e.target.closest('[data-mv]');
   if (m) { const i = COLS.findIndex(c => c[0] === stOf(m.dataset.mv)) + +m.dataset.d; if (COLS[i]) setStatus(m.dataset.mv, COLS[i][0]); return; }
-  const t = e.target.closest('.tab'); if (t) { location.hash = t.dataset.v; return; }
+  const t = e.target.closest('.tab'); if (t) { location.hash = t.dataset.v; if (matchMedia('(max-width:820px)').matches) setTimeout(() => document.querySelector('main').scrollIntoView({behavior: 'smooth'}), 30); return; }
   if (e.target.id === 'dClose' || e.target.id === 'scrim') closeJob();
   const mt = e.target.closest('[data-mat]'); if (mt && openId) { abrirMaterial(mt.dataset.mat, mt); return; }
   if (e.target.id === 'padPdf' || e.target.id === 'padDocx') { const m = {doc: PERFIL.padrao_doc, texto: PERFIL.padrao_texto || PERFIL.curriculo, empresa: ''}; (e.target.id === 'padPdf' ? baixarPdf : baixarDocx)('curriculo', m).catch(er => toast('Não deu para gerar: ' + er.message)); return; }
@@ -1261,6 +1307,30 @@ $('qNext').onclick = $('dayNext').onclick = () => { qi = (qi + 1) % FRASES.lengt
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('splash').hidden) closeSplash(); });
 showQuote();
 setTimeout(() => $('qGo').focus(), 50);
+
+
+/* ---------- seções que recolhem ---------- */
+const FOLD_K = 'minhavaga-dobras';
+let DOBRAS = {}; try { DOBRAS = JSON.parse(localStorage.getItem(FOLD_K) || '{}'); } catch (e) {}
+function marcarDobras(){
+  document.querySelectorAll('.fold').forEach(el => {
+    const h = el.querySelector(':scope > h2'); if (!h) return;
+    const k = el.dataset.fold;
+    if (!el.dataset.ok) { el.dataset.ok = 1; const fechar = k in DOBRAS ? DOBRAS[k] : el.hasAttribute('data-f'); el.classList.toggle('closed', !!fechar); }
+    if (!h.classList.contains('fh')) { h.classList.add('fh'); h.tabIndex = 0; h.setAttribute('role', 'button'); }
+    h.setAttribute('aria-expanded', !el.classList.contains('closed'));
+  });
+}
+function alternarDobra(h){
+  const el = h.parentElement; el.classList.toggle('closed');
+  DOBRAS[el.dataset.fold] = el.classList.contains('closed');
+  try { localStorage.setItem(FOLD_K, JSON.stringify(DOBRAS)); } catch (e) {}
+  h.setAttribute('aria-expanded', !el.classList.contains('closed'));
+}
+document.addEventListener('click', e => { const h = e.target.closest('.fold > .fh'); if (h && !e.target.closest('a,button:not(.fh),input,select,textarea')) alternarDobra(h); });
+document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('.fold > .fh')) { e.preventDefault(); alternarDobra(e.target); } });
+new MutationObserver(() => marcarDobras()).observe(document.querySelector('main'), {childList: true, subtree: true});
+marcarDobras();
 
 /* ---------- início ---------- */
 function boot(jobs, saved){
