@@ -182,6 +182,30 @@ def avaliar(perfil, titulo: str, descricao: str):
     return nota, ", ".join(achadas[:8])
 
 
+REMOTO_RE = re.compile(r"remot|home[ -]?office|teletrabalho|trabalho a distancia|anywhere|work from home")
+HIBRIDO_RE = re.compile(r"hibrid|hybrid|presencial|on[- ]?site")
+
+
+def cidade_base(perfil) -> str:
+    """'Montes Claros, MG' -> 'montes claros'."""
+    return re.split(r"[,/(-]", normalizar(perfil.get("cidade") or ""))[0].strip()
+
+
+def local_ok(perfil, titulo, local, descricao="", flag_remoto=None) -> tuple[bool, bool]:
+    """A vaga é na cidade do perfil ou é remota (se o perfil aceita remoto)? Devolve (aceita, remota)."""
+    cid = cidade_base(perfil)
+    t, l, d = normalizar(titulo), normalizar(local), normalizar(descricao)[:1500]
+    if cid and cid in l:
+        return True, False
+    remota = bool(flag_remoto) or bool(REMOTO_RE.search(f"{t} {l}")) or bool(
+        re.search(r"100% remot|modelo remoto|vaga remota|trabalho remoto|home office", d))
+    if remota and HIBRIDO_RE.search(f"{t} {l}"):
+        remota = False
+    if remota and perfil.get("remoto", True):
+        return True, True
+    return False, remota
+
+
 def texto(valor) -> str:
     s = "" if valor is None or (isinstance(valor, float) and valor != valor) else str(valor)
     return "" if s in ("NaT", "nan", "None") else s
@@ -263,6 +287,25 @@ def entrar(req: https_fn.CallableRequest):
 # ---------------------------------------------------------------------------
 # Coleta (todas as contas ativas com perfil de busca)
 # ---------------------------------------------------------------------------
+def limpar_fora_da_area(db, perfis):
+    """Apaga as vagas já salvas que não são da cidade do perfil nem remotas (menos as que a pessoa acompanha)."""
+    for email, perfil in perfis.items():
+        acompanhadas = set(((db.document(f"contas/{email}").get().to_dict() or {}).get("st") or {}).keys())
+        apagadas = 0
+        lote, n = db.batch(), 0
+        for doc in db.collection(f"contas/{email}/vagas").stream():
+            v = doc.to_dict() or {}
+            if doc.id in acompanhadas:
+                continue
+            if not local_ok(perfil, v.get("cargo", ""), v.get("local", ""), v.get("desc", ""))[0]:
+                lote.delete(doc.reference); n += 1; apagadas += 1
+                if n >= 400:
+                    lote.commit(); lote, n = db.batch(), 0
+        if n:
+            lote.commit()
+        print(f"Limpeza de local: {email} -> {apagadas} vagas fora da área apagadas")
+
+
 def buscar(cargo, local, remoto):
     from jobspy import scrape_jobs
 
@@ -292,6 +335,9 @@ def coletar_vagas(event: scheduler_fn.ScheduledEvent) -> None:
         return
 
     cursor_ref = db.document("sistema/coleta")
+    if not (cursor_ref.get().to_dict() or {}).get("limpeza_local_v1"):
+        limpar_fora_da_area(db, perfis)
+        cursor_ref.set({"limpeza_local_v1": firestore.SERVER_TIMESTAMP}, merge=True)
     cursor = (cursor_ref.get().to_dict() or {}).get("proxima", 0) % len(fila)
     rodada = fila[cursor:cursor + BUSCAS_POR_RODADA]
     resumo = {}
@@ -310,6 +356,13 @@ def coletar_vagas(event: scheduler_fn.ScheduledEvent) -> None:
             if not link:
                 continue
             titulo, descricao = texto(v.get("title")), texto(v.get("description"))
+            fr = str(v.get("is_remote")).strip().lower() in ("true", "1")
+            if "remote" in normalizar(texto(v.get("work_from_home_type"))):
+                fr = True
+            aceita, eh_remota = local_ok(perfis[email], titulo, texto(v.get("location")), descricao, fr)
+            if not aceita:
+                r["fora_da_area"] = r.get("fora_da_area", 0) + 1
+                continue
             nota, palavras = avaliar(perfis[email], titulo, descricao)
             if nota < NOTA_MINIMA:
                 continue
@@ -321,7 +374,7 @@ def coletar_vagas(event: scheduler_fn.ScheduledEvent) -> None:
                 "local": texto(v.get("location")), "site": site,
                 "data": texto(v.get("date_posted"))[:10],
                 "smin": numero(v.get("min_amount")), "smax": numero(v.get("max_amount")),
-                "link": link, "cv": palavras, "nota": nota,
+                "link": link, "cv": palavras, "nota": nota, "remota": eh_remota,
                 "desc": re.sub(r"[*#\\]+", "", descricao)[:4000],
                 "busca": f"{cargo} ({'remoto' if remoto else local})",
                 "atualizada_em": firestore.SERVER_TIMESTAMP,
