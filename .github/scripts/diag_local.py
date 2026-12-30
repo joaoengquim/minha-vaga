@@ -27,10 +27,5 @@ for i, (email, _) in enumerate(main.contas_ativas(db), 1):
     print(f"conta {i}: cidade no perfil? {bool(main.cidade_base(perfil))} | remoto aceito: {perfil.get('remoto', True)} | "
           f"pausado: {bool(perfil.get('pausado'))} | cargos: {len(perfil.get('cargos') or [])} | vagas: {dict(c)} | fora: {dict(motivos)} | "
           f"coleta: {(conta.get('coleta') or {}).get('vagas')} novas, fora_da_area={(conta.get('coleta') or {}).get('fora_da_area')}")
-    if limpar and fora:
-        for k in range(0, len(fora), 400):
-            b = db.batch()
-            for ref in fora[k:k + 400]:
-                b.delete(ref)
-            b.commit()
-        print(f"conta {i}: {len(fora)} vagas fora da área apagadas agora")
+    if limpar:
+        main.limpar_fora_da_area(db, {email: perfil})

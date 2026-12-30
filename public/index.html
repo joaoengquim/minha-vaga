@@ -675,13 +675,15 @@ function cvList(j){
   if (L.includes('folha de pagamento')) L = L.filter(w => w !== 'folha');
   return [...new Set(L)];
 }
+const cidadeBase = () => norm(PERFIL.cidade || '').split(/[,/(]| - /)[0].trim();
+const cidadeNome = () => String(PERFIL.cidade || '').split(/[,/(]| - /)[0].trim() || 'sua cidade';
 function enrich(j){
   j.cargo = nice(j.cargo); j.empresa = nice(j.empresa);
   const t = norm(j.cargo), d = norm(j.desc), l = norm(j.local), all = t + ' ' + d;
   j.area = /departamento pessoal|\bdp\b|folha|\brh\b|recursos humanos|selecao|atracao/.test(t) ? 'dp'
     : /financ|contas a (pagar|receber)|tesouraria|faturamento|cobranca|fiscal|contab/.test(t) ? 'fin'
     : /administrativ|assistente|auxiliar|secretari|compra|licita|recepcion|administrador/.test(t) ? 'adm' : 'out';
-  j.mc = /montes claros/.test(l);
+  const cid = cidadeBase(); j.mc = !!cid && l.includes(cid);
   j.mod = /100% remot|home office|trabalho remoto|remoto\)|teletrabalho/.test(d) || /trabalho remoto/.test(l) ? 'Remoto'
     : /hibrid/.test(all) ? 'Híbrido' : /presencial/.test(d) || j.mc ? 'Presencial' : '?';
   j.warn = [];
@@ -692,10 +694,11 @@ function enrich(j){
   if (j.ia) {
     const m = {'Remoto':'Remoto','Híbrido':'Híbrido','Presencial':'Presencial'}[j.ia.modalidade];
     j.mod = m || '?';
-    if (j.ia.cidade) { j.city = j.ia.cidade; j.mc = /montes claros/i.test(norm(j.ia.cidade)); }
+    if (j.ia.cidade) { j.city = j.ia.cidade; j.mc = !!cid && norm(j.ia.cidade).includes(cid); }
     if (j.ia.alerta && !j.warn.length) j.warn.push(j.ia.alerta.length > 60 ? j.ia.alerta.slice(0, 58) + '…' : j.ia.alerta);
   }
-  if ((j.mod === 'Presencial' || j.mod === 'Híbrido') && !j.mc) j.warn.push('Fora de Montes Claros');
+  j.fora = (j.mod === 'Presencial' || j.mod === 'Híbrido') && !j.mc;
+  if (j.fora) j.warn.push('Fora de ' + cidadeNome());
   j.sal = j.smax || j.smin || 0;
   return j;
 }
@@ -722,7 +725,7 @@ function tips(j){
   if (cv.length) t.push('Use no resumo as mesmas palavras do anúncio: ' + cv.slice(0,4).join(', ') + '.');
   if (g.length) t.push('O anúncio pede ' + g.slice(0,3).join(', ') + ', que não aparece' + (g.length > 1 ? 'm' : '') + ' no currículo. Se ela já usou, inclua; se não, diga que aprende sistemas rápido.');
   if (j.mod === 'Remoto') t.push('Vaga remota: mostre organização com prazos e experiência com sistemas de gestão.');
-  if (j.warn.includes('Fora de Montes Claros')) t.push('Presencial em ' + j.city + ': só vale se ela topar se mudar. Diga isso logo na mensagem.');
+  if (j.fora) t.push('Presencial em ' + j.city + ': só vale se ela topar se mudar. Diga isso logo na mensagem.');
   if (!j.sal) { const ref = JOBS.filter(x => x.area === j.area && x.sal).map(x => x.sal).sort((a,b) => a-b); if (ref.length >= 3) t.push('Sem salário no anúncio: vagas parecidas nesta lista pagam de ' + brl(ref[0]) + ' a ' + brl(ref[ref.length-1]) + '. Use como base para a pretensão.'); }
   if (j.warn.includes('Contato por WhatsApp')) t.push('O contato é por WhatsApp: confira se a empresa existe antes de mandar documentos.');
   return t.slice(0, 6);
@@ -1430,6 +1433,8 @@ function boot(jobs, saved){
   JOBS = jobs.map(enrich);
   S = Object.assign({st:{}, notes:{}, cur:{}, dt:{}, hist:{}}, saved || {});
   if (!LIVE && S.perfil) PERFIL = Object.assign({}, PERFIL_PADRAO, S.perfil);
+  { const o = $('fMod').querySelector('option[value=mc]'); if (o) o.textContent = cidadeNome(); }
+  if (LIVE && cidadeBase()) JOBS = JOBS.filter(j => !j.fora || (S.st && S.st[j.id]));
   $('qHi').textContent = saud() + (primeiroNome() ? ', ' + primeiroNome() : '') + '. Vamos buscar a sua vaga?';
   $('t-admin').hidden = !(EU && EU.papel === 'master');
   const outra = EU && EMAIL !== EU.email;

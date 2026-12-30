@@ -201,6 +201,9 @@ def local_ok(perfil, titulo, local, descricao="", flag_remoto=None) -> tuple[boo
     generico = not l.strip() or bool(re.fullmatch(r"\s*(brasil|brazil|br|remoto|remote|anywhere)\s*", l))
     remota = (bool(flag_remoto) and generico) or bool(REMOTO_RE.search(f"{t} {l}")) or bool(
         re.search(r"100% remot|modelo remoto|vaga remota|trabalho remoto|totalmente remot", d))
+    # híbrida ou presencial em outra cidade não é remota, mesmo citando home office
+    if remota and not REMOTO_RE.search(f"{t} {l}") and HIBRIDO_RE.search(f"{t} {l} {d}"):
+        remota = False
     if remota and HIBRIDO_RE.search(f"{t} {l}"):
         remota = False
     if remota and perfil.get("remoto", True):
@@ -294,18 +297,31 @@ def limpar_fora_da_area(db, perfis):
     for email, perfil in perfis.items():
         acompanhadas = set(((db.document(f"contas/{email}").get().to_dict() or {}).get("st") or {}).keys())
         apagadas = 0
+        vistas = set()
         lote, n = db.batch(), 0
-        for doc in db.collection(f"contas/{email}/vagas").stream():
+        docs = list(db.collection(f"contas/{email}/vagas").stream())
+        for doc in docs:
+            if doc.id in acompanhadas:
+                vv = doc.to_dict() or {}
+                vistas.add((normalizar(vv.get("cargo", "")), normalizar(vv.get("empresa", "")), normalizar(vv.get("local", ""))))
+        for doc in docs:
             v = doc.to_dict() or {}
             if doc.id in acompanhadas:
                 continue
-            if not local_ok(perfil, v.get("cargo", ""), v.get("local", ""), v.get("desc", ""), v.get("remota"))[0]:
+            ia = v.get("ia") or {}
+            cid = cidade_base(perfil)
+            fora_ia = ia.get("modalidade") in ("Híbrido", "Presencial") and cid and cid not in normalizar(
+                f"{ia.get('cidade', '')} {v.get('local', '')}")
+            chave = (normalizar(v.get("cargo", "")), normalizar(v.get("empresa", "")), normalizar(v.get("local", "")))
+            repetida = chave in vistas
+            vistas.add(chave)
+            if repetida or fora_ia or not local_ok(perfil, v.get("cargo", ""), v.get("local", ""), v.get("desc", ""), v.get("remota"))[0]:
                 lote.delete(doc.reference); n += 1; apagadas += 1
                 if n >= 400:
                     lote.commit(); lote, n = db.batch(), 0
         if n:
             lote.commit()
-        print(f"Limpeza de local: {email} -> {apagadas} vagas fora da área apagadas")
+        print(f"Limpeza de local: {email[:2]}*** -> {apagadas} vagas fora da área ou repetidas apagadas")
 
 
 def buscar(cargo, local, remoto):
@@ -546,6 +562,13 @@ def analisar_vaga_conta(event: firestore_fn.Event[firestore_fn.DocumentSnapshot]
     db = firestore.client()
     perfil = get_perfil(db, email)
     ia = analisar(perfil, snap.reference, vaga)
+    cid = cidade_base(perfil)
+    if ia and ia.get("modalidade") in ("Híbrido", "Presencial") and cid and cid not in normalizar(
+            f"{ia.get('cidade', '')} {vaga.get('local', '')}"):
+        st = (db.document(f"contas/{email}").get().to_dict() or {}).get("st") or {}
+        if event.params["vaga_id"] not in st:
+            snap.reference.delete()  # a IA viu que é presencial ou híbrida em outra cidade
+            return
     if int(vaga.get("nota", 0)) >= int(perfil.get("nota_aviso", 50)):
         corpo = (ia or {}).get("resumo") or f"{vaga.get('empresa', '')} · {vaga.get('local', '')}"
         avisar(db, email, f"Vaga nova: {vaga.get('cargo', '')}", corpo[:180], URL_APP + "#vaga-" + event.params["vaga_id"])
