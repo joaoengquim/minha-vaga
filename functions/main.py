@@ -769,11 +769,90 @@ def importar_curriculo(req: https_fn.CallableRequest):
     if not texto_cv:
         raise https_fn.HttpsError(https_fn.FunctionsErrorCode.UNAVAILABLE, "Não encontrei texto no currículo.")
     db.document(f"perfis/{email}").set({"curriculo": texto_cv, "extraido": extraido, "arquivo": nome,
-                                        "curriculo_em": firestore.SERVER_TIMESTAMP},
-                                       merge=["curriculo", "extraido", "arquivo", "curriculo_em"])
+                                        "curriculo_em": firestore.SERVER_TIMESTAMP, "cursos_sug": firestore.DELETE_FIELD},
+                                       merge=["curriculo", "extraido", "arquivo", "curriculo_em", "cursos_sug"])
     perfil.update({"curriculo": texto_cv})
     padrao = salvar_padrao(db, email, perfil, f"Currículo enviado ({nome})")
     return {"curriculo": texto_cv, **extraido, "padrao": padrao}
+
+
+# ---------------------------------------------------------------------------
+# Cursos gratuitos sugeridos a partir do currículo
+# ---------------------------------------------------------------------------
+INSTITUICOES = {
+    "Fundação Bradesco": ("Fundação Bradesco (Escola Virtual)", "https://www.ev.org.br"),
+    "Enap": ("Escola Virtual de Governo (Enap)", "https://www.escolavirtual.gov.br"),
+    "FGV": ("FGV Educação Executiva", "https://educacao-executiva.fgv.br/cursos/gratuitos"),
+    "Sebrae": ("Sebrae", "https://sebrae.com.br/sites/PortalSebrae/cursosonline"),
+    "Cursa": ("Cursa", "https://cursa.app/pt"),
+    "Harvard": ("Harvard (cursos grátis)", "https://pll.harvard.edu/catalog/free"),
+}
+
+PROMPT_CURSOS = """Você é orientador de carreira no Brasil. Com base no currículo e no perfil abaixo, sugira cursos ONLINE e GRATUITOS
+que fortaleçam o que a pessoa já faz e cubram lacunas para os cargos que ela busca.
+Use SOMENTE estas instituições (escreva exatamente a chave): Fundação Bradesco, Enap, FGV, Sebrae, Cursa, Harvard.
+Sugira apenas cursos que essas instituições de fato costumam oferecer de graça; se não tiver certeza do nome exato,
+use um nome genérico do assunto (ex.: "Excel intermediário"). Harvard só para temas de carreira ou gestão, em inglês.
+Responda SOMENTE com um JSON válido:
+{"intro": "2 frases, em segunda pessoa (você), dizendo o foco das sugestões",
+ "grupos": [{"id": "curto-sem-espaco", "nome": "Nome do grupo"}],   (3 ou 4 grupos ligados à área da pessoa; o último pode ser "Carreira")
+ "habilidades": [{"nome": "Assunto", "termos": ["palavra", "outra palavra"]}],  (5 a 7 assuntos que as vagas da área costumam pedir; termos em minúsculas, sem acento)
+ "cursos": [{"grupo": "id do grupo", "titulo": "...", "instituicao": "uma das chaves", "carga": "ex.: 16h ou vazio",
+             "certificado": "Certificado grátis | Declaração de conclusão | Certificado pago | vazio", "idioma": "vazio ou Em inglês",
+             "porque": "1 frase dizendo por que ajuda esta pessoa", "termos": ["palavras", "das vagas", "ligadas ao curso"]}]}
+Entre 12 e 18 cursos.
+
+Perfil: {perfil}
+
+Currículo:
+{cv}"""
+
+
+def _slug(t):
+    return re.sub(r"[^a-z0-9]+", "-", normalizar(t)).strip("-")[:50] or "curso"
+
+
+@https_fn.on_call(region=REGIAO, memory=options.MemoryOption.MB_512, timeout_sec=180, secrets=[ANTHROPIC_KEY])
+def sugerir_cursos(req: https_fn.CallableRequest):
+    email = alvo(req)
+    db = firestore.client()
+    perfil = get_perfil(db, email)
+    if not str(perfil.get("curriculo", "")).strip():
+        raise https_fn.HttpsError(https_fn.FunctionsErrorCode.FAILED_PRECONDITION, "Envie o currículo no Perfil primeiro.")
+    resumo = {k: perfil.get(k) for k in ("cargos", "cidade")}
+    resumo["extraido"] = {k: (perfil.get("extraido") or {}).get(k) for k in ("titulo", "resumo", "areas")}
+    prompt = com_data(PROMPT_CURSOS.replace("{perfil}", json.dumps(resumo, ensure_ascii=False, default=str))
+                      .replace("{cv}", cv_completo(perfil)[:12000]))
+    bruto, quem = gerar_texto(perfil, [prompt], json_saida=True, temperatura=0.3)
+    r = ler_json(bruto)
+    grupos = [{"id": _slug(g.get("id") or g.get("nome", "")), "nome": texto(g.get("nome"))[:60]}
+              for g in (r.get("grupos") or [])[:5] if g.get("nome")]
+    ids_g = {g["id"] for g in grupos}
+    cursos, vistos = [], set()
+    for c in (r.get("cursos") or [])[:24]:
+        chave = next((k for k in INSTITUICOES if normalizar(k) in normalizar(texto(c.get("instituicao")))), None)
+        titulo = texto(c.get("titulo"))[:120]
+        if not chave or not titulo:
+            continue
+        cid = _slug(chave + " " + titulo)
+        if cid in vistos:
+            continue
+        vistos.add(cid)
+        g = _slug(texto(c.get("grupo")))
+        nome_i, url = INSTITUICOES[chave]
+        cursos.append({"id": cid, "a": g if g in ids_g else (grupos[0]["id"] if grupos else "geral"), "t": titulo,
+                       "i": nome_i, "u": url, "h": texto(c.get("carga"))[:20], "c": texto(c.get("certificado"))[:40],
+                       "l": texto(c.get("idioma"))[:20], "w": texto(c.get("porque"))[:300],
+                       "termos": [normalizar(x) for x in (c.get("termos") or [])[:6] if texto(x)]})
+    if not grupos:
+        grupos = [{"id": "geral", "nome": "Sugestões"}]
+    hab = [{"nome": texto(h.get("nome"))[:40], "termos": [normalizar(x) for x in (h.get("termos") or [])[:6] if texto(x)]}
+           for h in (r.get("habilidades") or [])[:8] if h.get("nome")]
+    sug = {"intro": texto(r.get("intro"))[:400], "grupos": grupos, "habilidades": hab, "cursos": cursos,
+           "ia": quem, "em": firestore.SERVER_TIMESTAMP}
+    db.document(f"perfis/{email}").set({"cursos_sug": sug}, merge=True)
+    sug["em"] = agora_br().isoformat()
+    return sug
 
 
 PROMPT_CERTIFICADO = """Este é um certificado ou declaração de conclusão de curso. Leia e responda SOMENTE com um JSON válido:

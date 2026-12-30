@@ -285,12 +285,13 @@ details.cvtxt[open] summary::before{transform:rotate(45deg)}
 </style>
   <section class="view" id="v-cursos" aria-labelledby="t-cursos" hidden>
     <div class="cintro">
-      <div><h2>Cursos para fechar as lacunas</h2><p>Gratuitos e online, escolhidos pelo que as vagas da lista mais pedem. Reforçam o que ela já faz e cobrem o que ainda falta, como eSocial e conciliação bancária.</p></div>
+      <div><h2>Cursos para fechar as lacunas</h2><p id="cIntro">Gratuitos e online, escolhidos pelo que as vagas da lista mais pedem. Reforçam o que ela já faz e cobrem o que ainda falta, como eSocial e conciliação bancária.</p>
+        <div class="acts2" id="cActs" hidden><button class="btn gold" type="button" id="cGerar">Atualizar sugestões</button></div><p class="pmsg" id="cMsg" role="status" style="color:var(--gold)"></p></div>
       <div class="demand" id="demand"></div>
     </div>
     <div class="chips" id="instChips" aria-label="Filtrar por instituição"></div>
     <div id="courses"></div>
-    <p class="small" style="margin-top:20px">Lista conferida em 29/12/2026. Ofertas e regras de certificado mudam; confira no site antes de se inscrever. Nos sites da FGV, Fundação Bradesco, Enap e Harvard, o link abre o catálogo: procure o curso pelo nome.</p>
+    <p class="small" style="margin-top:20px" id="cNota">Lista conferida em 29/12/2026. Ofertas e regras de certificado mudam; confira no site antes de se inscrever. Nos sites da FGV, Fundação Bradesco, Enap e Harvard, o link abre o catálogo: procure o curso pelo nome.</p>
   </section>
 
 <style>
@@ -749,16 +750,46 @@ function renderBoard(){
   }).join('');
 }
 const demandOf = re => JOBS.filter(j => new RegExp(re).test(norm(j.cargo + ' ' + j.desc))).length;
+const reTermos = L => (L || []).map(t => norm(String(t)).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).filter(Boolean).join('|') || null;
+let CLISTA = [];
+function fonteCursos(){
+  if (!LIVE) return {skills: SKILLS, groups: CGROUPS, list: CURSOS.map((c,i) => Object.assign({id: String(i)}, c))};
+  const x = PERFIL.cursos_sug;
+  if (!x || !x.cursos) return {skills: [], groups: [], list: []};
+  return {intro: x.intro, skills: (x.habilidades || []).map(h => [h.nome, reTermos(h.termos)]).filter(h => h[1]),
+    groups: (x.grupos || []).map(g => [g.id, g.nome]), list: x.cursos.map(c => Object.assign({}, c, {re: reTermos(c.termos)}))};
+}
+let GERANDO_C = false;
+async function gerarCursos(auto){
+  if (!LIVE || GERANDO_C) return;
+  if (!PERFIL.curriculo) { $('cMsg').textContent = 'Envie seu currículo na aba Perfil: a IA escolhe os cursos a partir dele.'; return; }
+  GERANDO_C = true; $('cGerar').disabled = true;
+  $('cMsg').textContent = auto ? 'Escolhendo cursos para o seu perfil… até 1 minuto.' : 'Atualizando as sugestões… até 1 minuto.';
+  try { PERFIL.cursos_sug = (await chamar('sugerir_cursos', {})).data; $('cMsg').textContent = ''; renderCursos(); }
+  catch (e) { $('cMsg').textContent = 'Não deu para sugerir agora: ' + (e.message || e); }
+  finally { GERANDO_C = false; $('cGerar').disabled = false; }
+}
 function renderCursos(){
-  const D = SKILLS.map(([l, re]) => [l, demandOf(re)]).sort((a,b) => b[1] - a[1]).slice(0,5), mx = Math.max(1, ...D.map(d => d[1]));
+  const F = fonteCursos(); CLISTA = F.list;
+  if (LIVE) {
+    $('cActs').hidden = !PERFIL.curriculo;
+    $('cIntro').textContent = F.intro || (PERFIL.curriculo ? 'Cursos gratuitos e online escolhidos pela IA a partir do seu currículo e dos cargos que você busca.' : 'Envie seu currículo na aba Perfil: a IA escolhe cursos gratuitos que combinam com a sua área.');
+    $('cNota').textContent = 'Sugestões da IA a partir do seu currículo. Os links abrem o catálogo de cada instituição: procure o curso pelo nome. Ofertas e regras de certificado mudam; confira no site antes de se inscrever.';
+    if (!F.list.length && PERFIL.curriculo && view === 'cursos') gerarCursos(true);
+  }
+  const INSTS = [['', 'Todas']].concat([...new Set(F.list.map(c => c.i.split(' (')[0].replace(' Educação Executiva', '')))].map(k => [k, k]));
+  if (!INSTS.some(([k]) => k === inst)) inst = '';
+  $('demand').hidden = !F.skills.length;
+  const D = F.skills.map(([l, re]) => [l, demandOf(re)]).sort((a,b) => b[1] - a[1]).slice(0,5), mx = Math.max(1, ...D.map(d => d[1]));
   $('demand').innerHTML = '<p style="margin:0 0 4px;font-weight:700;color:var(--ivory)">Vagas da lista que pedem cada assunto</p>' + D.map(([l,n]) => `<div class="dm"><span>${esc(l)}</span><span class="tr"><i style="width:${n/mx*100}%"></i></span><b>${n}</b></div>`).join('');
   S.cur = S.cur || {};
-  $('instChips').innerHTML = INST.map(([k,l]) => `<button class="chip" data-inst="${esc(k)}" aria-pressed="${inst === k}">${esc(l)} <span>${CURSOS.filter(c => !k || c.i.includes(k)).length}</span></button>`).join('');
-  $('courses').innerHTML = CGROUPS.map(([k,l]) => [k, l, CURSOS.map((c,i) => [c,i]).filter(([c]) => c.a === k && (!inst || c.i.includes(inst)))]).filter(g => g[2].length).map(([k,l,G]) => `<div class="cgroup"><h3>${l}</h3><div class="cgrid">${G.map(([c,i]) => {
+  $('instChips').innerHTML = F.list.length ? INSTS.map(([k,l]) => `<button class="chip" data-inst="${esc(k)}" aria-pressed="${inst === k}">${esc(l)} <span>${F.list.filter(c => !k || c.i.includes(k)).length}</span></button>`).join('') : '';
+  const grupos = F.groups.concat(F.list.some(c => !F.groups.some(g => g[0] === c.a)) ? [['__', 'Outros']] : []);
+  $('courses').innerHTML = grupos.map(([k,l]) => [k, l, F.list.map(c => [c, c.id]).filter(([c]) => (k === '__' ? !F.groups.some(g => g[0] === c.a) : c.a === k) && (!inst || c.i.includes(inst)))]).filter(g => g[2].length).map(([k,l,G]) => `<div class="cgroup"><h3>${esc(l)}</h3><div class="cgrid">${G.map(([c,i]) => {
     const n = c.re ? demandOf(c.re) : 0, done = !!S.cur[i];
     return `<article class="course${done ? ' done' : ''}"><span class="src">${esc(c.i)}</span><h4>${esc(c.t)}</h4><p>${esc(c.w)}</p>
       <div class="meta">${(PERFIL.certificados || []).some(x => x.curso_app === String(i)) ? '<span class="tag st">Certificado enviado</span>' : ''}${c.l ? `<span class="tag st">${esc(c.l)}</span>` : ''}${c.h ? `<span class="tag mod">${esc(c.h)}</span>` : ''}${c.c ? `<span class="tag mod">${esc(c.c)}</span>` : ''}${n ? `<span class="tag warn">Pedido em ${n} ${n > 1 ? 'vagas' : 'vaga'}</span>` : ''}</div>
-      <div class="ft"><label class="chk"><input type="checkbox" id="cur${i}" data-cur="${i}" ${done ? 'checked' : ''}> Concluído</label><a class="btn dark" href="${esc(c.u)}" target="_blank" rel="noopener">Ver curso</a></div></article>`;
+      <div class="ft"><label class="chk"><input type="checkbox" id="cur${esc(i)}" data-cur="${esc(i)}" ${done ? 'checked' : ''}> Concluído</label><a class="btn dark" href="${esc(c.u)}" target="_blank" rel="noopener">Ver curso</a></div></article>`;
   }).join('')}</div></div>`).join('');
 }
 function renderProfile(){
@@ -804,7 +835,7 @@ async function importarCV(file){
   try {
     const r = (await chamar('importar_curriculo', {nome: file.name, dados: await b64(file)}, 300000)).data;
     const {curriculo, padrao, ...x} = r;
-    PERFIL.curriculo = curriculo; PERFIL.extraido = x; PERFIL.arquivo = nome;
+    PERFIL.curriculo = curriculo; PERFIL.extraido = x; PERFIL.arquivo = nome; delete PERFIL.cursos_sug;
     if (padrao) { PERFIL.padrao_doc = padrao.doc; PERFIL.padrao_texto = padrao.texto; PERFIL.padrao_em = new Date(); }
     renderCurriculo();
     renderProfile(); SUG = x; renderSug(x);
@@ -1099,6 +1130,7 @@ function setView(v){
   for (const x of ['perfil','vagas','candidaturas','curriculo','cursos','admin']) { $('v-' + x).hidden = x !== view; $('t-' + x).setAttribute('aria-selected', x === view); }
   if (view === 'curriculo') carregarListasCV();
   if (view === 'admin') carregarAdmin();
+  if (view === 'cursos') renderCursos();
 }
 function renderAll(){ renderHero(); renderAreas(); renderList(); renderBoard(); renderFollow(); renderStats(); renderCursos(); }
 
@@ -1123,6 +1155,7 @@ function setStatus(id, st){
 /* ---------- eventos ---------- */
 document.addEventListener('click', e => {
   const o = e.target.closest('[data-open]'); if (o) { openJob(o.dataset.open); return; }
+  if (e.target.id === 'cGerar') { gerarCursos(false); return; }
   const ins = e.target.closest('[data-inst]'); if (ins) { inst = ins.dataset.inst; renderCursos(); return; }
   const a = e.target.closest('[data-area]'); if (a) { area = a.dataset.area; renderAreas(); renderList(); return; }
   const s = e.target.closest('[data-st]'); if (s && openId) { setStatus(openId, s.dataset.st); return; }
@@ -1163,13 +1196,13 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const c = e.target.dataset?.cur; if (c === undefined) return;
   S.cur = S.cur || {};
-  if (e.target.checked && LIVE) { e.target.checked = false; pedirCertificado(+c); return; }
+  if (e.target.checked && LIVE) { e.target.checked = false; pedirCertificado(c); return; }
   if (e.target.checked) S.cur[c] = 1; else delete S.cur[c];
   save(); renderCursos();
 });
 let CERT_I = null;
 function pedirCertificado(i){
-  CERT_I = i; const c = CURSOS[i];
+  CERT_I = i; const c = CLISTA.find(x => x.id === i); if (!c) return;
   $('dcTitle').textContent = 'Parabéns por concluir ' + c.t + '!'; $('dcMsg').textContent = ''; $('dcFile').value = '';
   $('dlgCert').showModal();
 }
@@ -1178,9 +1211,9 @@ $('dcFile').addEventListener('change', async e => {
   const f = e.target.files[0], m = t => $('dcMsg').textContent = t; if (!f || CERT_I === null) return;
   if (!/\.(pdf|jpe?g|png|webp)$/i.test(f.name)) return m('Envie o certificado em PDF ou foto (JPG ou PNG).');
   if (f.size > 5 * 1024 * 1024) return m('O arquivo precisa ter até 5 MB.');
-  const c = CURSOS[CERT_I]; m('Lendo o certificado com a IA… até 1 minuto.');
+  const c = CLISTA.find(x => x.id === CERT_I); if (!c) return; m('Lendo o certificado com a IA… até 1 minuto.');
   try {
-    const r = (await chamar('registrar_certificado', {nome: f.name, dados: await b64(f), curso: c.t, instituicao: c.i, cursoId: String(CERT_I)}, 300000)).data;
+    const r = (await chamar('registrar_certificado', {nome: f.name, dados: await b64(f), curso: c.t, instituicao: c.i, cursoId: CERT_I}, 300000)).data;
     PERFIL.certificados = (PERFIL.certificados || []).filter(x => x.curso !== r.certificado.curso).concat([r.certificado]);
     if (r.padrao) { PERFIL.padrao_doc = r.padrao.doc; PERFIL.padrao_texto = r.padrao.texto; PERFIL.padrao_em = new Date(); }
     S.cur[CERT_I] = 1; save(); renderCursos(); renderCurriculo(); LISTAS_CV = false;
