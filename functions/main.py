@@ -316,6 +316,9 @@ def limpar_fora_da_area(db, perfis):
             chave = (normalizar(v.get("cargo", "")).strip(), normalizar(v.get("empresa", "")).strip())
             repetida = chave in vistas
             vistas.add(chave)
+            comp = int((ia or {}).get("compatibilidade") or 0)
+            if 0 < comp <= 100 and v.get("nota") != comp:
+                lote.update(doc.reference, {"nota": comp, "nota_kw": v.get("nota_kw", v.get("nota", 0))}); n += 1
             if repetida or fora_ia or not local_ok(perfil, v.get("cargo", ""), v.get("local", ""), v.get("desc", ""), v.get("remota"))[0]:
                 lote.delete(doc.reference); n += 1; apagadas += 1
                 if n >= 400:
@@ -574,7 +577,12 @@ def analisar(perfil, ref, vaga):
             "dicas": [str(x)[:300] for x in ia.get("dicas", [])][:5],
             "alerta": str(ia.get("alerta", ""))[:200],
         }
-        ref.update({"ia": ia, "ia_em": firestore.SERVER_TIMESTAMP, "ia_por": quem})
+        dados = {"ia": ia, "ia_em": firestore.SERVER_TIMESTAMP, "ia_por": quem}
+        if 0 < ia["compatibilidade"] <= 100:
+            # a nota da IA passa a ser a nota da vaga; a de palavras-chave fica guardada
+            dados.update({"nota": ia["compatibilidade"], "nota_kw": vaga.get("nota_kw", vaga.get("nota", 0))})
+            vaga["nota"] = ia["compatibilidade"]
+        ref.update(dados)
         return ia
     except Exception as erro:
         print(f"Análise da vaga {ref.id} falhou: {erro}")

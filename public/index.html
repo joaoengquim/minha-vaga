@@ -285,7 +285,7 @@ details.cvtxt[open] summary::before{transform:rotate(45deg)}
 </style>
   <section class="view" id="v-cursos" aria-labelledby="t-cursos" hidden>
     <div class="cintro">
-      <div><h2>Cursos para fechar as lacunas</h2><p id="cIntro">Gratuitos e online, escolhidos pelo que as vagas da lista mais pedem. Reforçam o que ela já faz e cobrem o que ainda falta, como eSocial e conciliação bancária.</p>
+      <div><h2>Cursos para fechar as lacunas</h2><p id="cIntro">Gratuitos e online, escolhidos pelo que as vagas da lista mais pedem. Reforçam o que você já faz e cobrem o que ainda falta, como eSocial e conciliação bancária.</p>
         <div class="acts2" id="cActs" hidden><button class="btn gold" type="button" id="cGerar">Atualizar sugestões</button></div><p class="pmsg" id="cMsg" role="status" style="color:var(--gold)"></p></div>
       <div class="demand" id="demand"></div>
     </div>
@@ -678,6 +678,7 @@ function cvList(j){
 const cidadeBase = () => norm(PERFIL.cidade || '').split(/[,/(]| - /)[0].trim();
 const cidadeNome = () => String(PERFIL.cidade || '').split(/[,/(]| - /)[0].trim() || 'sua cidade';
 function enrich(j){
+  if (j.ia && j.ia.compatibilidade > 0 && j.ia.compatibilidade <= 100) { if (j.nota_kw == null) j.nota_kw = j.nota; j.nota = j.ia.compatibilidade; j.porIA = true; }
   j.cargo = nice(j.cargo); j.empresa = nice(j.empresa);
   const t = norm(j.cargo), d = norm(j.desc), l = norm(j.local), all = t + ' ' + d;
   j.area = /departamento pessoal|\bdp\b|folha|\brh\b|recursos humanos|selecao|atracao/.test(t) ? 'dp'
@@ -716,16 +717,16 @@ const stOf = id => S.st[id] || 'nova';
 
 function tips(j){
   const t = [], d = norm(j.desc), g = gapsOf(j), cv = cvList(j);
-  if (j.warn.includes('Exclusiva para PCD')) t.push('Vaga exclusiva para pessoas com deficiência: só vale se ela tiver laudo.');
+  if (j.warn.includes('Exclusiva para PCD')) t.push('Vaga exclusiva para pessoas com deficiência: só vale se você tiver laudo.');
   if (j.area === 'dp') t.push('Abra o currículo pela experiência de DP na Renace e na ESEC: folha, admissões, desligamentos, férias e benefícios.');
   else if (j.area === 'fin') t.push('Destaque contas a pagar, lançamentos no sistema de gestão e conferência de notas fiscais (Renace e ESEC).');
   else t.push('Destaque compras e negociação com fornecedores, gestão de contratos e relatórios em planilhas (ESEC).');
   if (/experiencia/.test(d)) t.push('Ponha na primeira linha os mais de 5 anos como assistente administrativa na ESEC (2019 a 2025).');
   if (/superior|graduac|administracao/.test(d)) t.push('O anúncio fala em formação: cite o bacharelado em Administração (UNIFIPMoc, 2021).');
   if (cv.length) t.push('Use no resumo as mesmas palavras do anúncio: ' + cv.slice(0,4).join(', ') + '.');
-  if (g.length) t.push('O anúncio pede ' + g.slice(0,3).join(', ') + ', que não aparece' + (g.length > 1 ? 'm' : '') + ' no currículo. Se ela já usou, inclua; se não, diga que aprende sistemas rápido.');
+  if (g.length) t.push('O anúncio pede ' + g.slice(0,3).join(', ') + ', que não aparece' + (g.length > 1 ? 'm' : '') + ' no currículo. Se você já usou, inclua; se não, diga que aprende sistemas rápido.');
   if (j.mod === 'Remoto') t.push('Vaga remota: mostre organização com prazos e experiência com sistemas de gestão.');
-  if (j.fora) t.push('Presencial em ' + j.city + ': só vale se ela topar se mudar. Diga isso logo na mensagem.');
+  if (j.fora) t.push('Presencial em ' + j.city + ': só vale se você topar se mudar. Diga isso logo na mensagem.');
   if (!j.sal) { const ref = JOBS.filter(x => x.area === j.area && x.sal).map(x => x.sal).sort((a,b) => a-b); if (ref.length >= 3) t.push('Sem salário no anúncio: vagas parecidas nesta lista pagam de ' + brl(ref[0]) + ' a ' + brl(ref[ref.length-1]) + '. Use como base para a pretensão.'); }
   if (j.warn.includes('Contato por WhatsApp')) t.push('O contato é por WhatsApp: confira se a empresa existe antes de mandar documentos.');
   return t.slice(0, 6);
@@ -996,7 +997,7 @@ function renderStats(){
   $('weeks').innerHTML = sem.map((w, i) => `<div><b>${cont[i] || ''}</b><i style="height:${cont[i] / mx * 100}%"></i>${w === 0 ? 'esta' : '-' + w}</div>`).join('');
   const ar = AREAS.filter(a => a[0]).map(([k,l]) => [l, cand.filter(i => (JOBS.find(j => j.id === i) || {}).area === k).length]), mx2 = Math.max(1, ...ar.map(a => a[1]));
   $('byArea').innerHTML = cand.length ? ar.map(([l,n]) => `<div class="hb"><span>${esc(l.replace(' e RH',''))}</span><span class="tr"><i style="width:${n / mx2 * 100}%"></i></span><b>${n}</b></div>`).join('')
-    : '<p class="small" style="margin:0">Quando ela marcar vagas como Candidatada, os números aparecem aqui.</p>';
+    : '<p class="small" style="margin:0">Quando você marcar vagas como Candidatada, os números aparecem aqui.</p>';
 }
 
 function openJob(id){
@@ -1009,7 +1010,7 @@ function openJob(id){
     <h2 id="dTitle">${esc(j.cargo)}</h2><div class="co">${esc(j.empresa)}</div>
     <div class="tags"><span class="tag">${esc(j.mod === '?' ? j.city + ' · modalidade a confirmar' : j.mod === 'Remoto' ? 'Remoto' : j.city + ' · ' + j.mod)}</span><span class="tag">${esc(salary(j))}</span>${j.warn.map(w => `<span class="tag warn">${esc(w)}</span>`).join('')}</div>`;
   $('dBody').innerHTML = `
-    <div class="sec match">${ring(j.nota, 76)}<p><b>${lv}.</b> ${cv.length ? 'O anúncio fala de ' + esc(cv.slice(0,5).join(', ')) + ', que estão no currículo dela.' : 'Poucas palavras do currículo aparecem no anúncio.'}</p></div>
+    <div class="sec match">${ring(j.nota, 76)}<p><b>${lv}.</b> ${j.porIA ? 'Nota dada pela IA depois de ler a vaga e o seu currículo.' + (cv.length ? ' O anúncio cita ' + esc(cv.slice(0,5).join(', ')) + ', que estão no seu currículo.' : '') : cv.length ? 'Nota prévia por palavras-chave: o anúncio fala de ' + esc(cv.slice(0,5).join(', ')) + ', que estão no seu currículo. A IA ainda vai analisar.' : 'Poucas palavras do currículo aparecem no anúncio.'}</p></div>
     ${ia ? `<div class="sec ia"><h3>Análise da IA${ia.compatibilidade ? ' · ' + esc(ia.compatibilidade) + '% compatível' : ''}</h3><p>${esc(ia.resumo)}</p>${ia.pontos_fortes && ia.pontos_fortes.length ? `<ul>${ia.pontos_fortes.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>` : ''}
     <div class="sec"><h3>${ia ? 'Dicas da IA para esta candidatura' : 'Dicas para esta candidatura'}</h3><ol class="tips">${dicas.map(t => `<li>${esc(t)}</li>`).join('')}</ol>
       <p class="small">${ia ? '' : LIVE ? 'A análise da IA aparece aqui alguns minutos depois que a vaga é coletada.' : 'Na demo as dicas saem de regras simples; na versão online, a IA escreve dicas sob medida.'}</p></div>
@@ -1048,7 +1049,7 @@ async function abrirMaterial(tipo, btn, novo){
   const id = openId, out = $('matOut');
   document.querySelectorAll('[data-mat]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mat === tipo));
   $('matActs').hidden = true; $('matNote').hidden = true; MATCUR = null;
-  if (!LIVE) { out.textContent = 'Disponível na versão online do Minha Vaga: lá a IA escreve este texto usando o currículo dela e o anúncio da vaga.'; return; }
+  if (!LIVE) { out.textContent = 'Disponível na versão online do Minha Vaga: lá a IA escreve este texto usando o seu currículo e o anúncio da vaga.'; return; }
   MAT[id] = MAT[id] || {};
   if (!MAT[id][tipo] && !novo) {
     try { const d = await db.doc(`contas/${EMAIL}/materiais/${id}_${tipo}`).get(); if (d.exists) MAT[id][tipo] = d.data(); } catch (e) {}
