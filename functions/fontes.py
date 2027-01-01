@@ -5,10 +5,9 @@ Cada função devolve uma lista de vagas no mesmo formato:
 remoto_certo: True = a fonte garante que é remota; False = garante que não é; None = não informa.
 
 - Sólides: servidor MCP público e oficial (sem chave).
-- Jooble, Careerjet e Adzuna: APIs oficiais e gratuitas; só rodam se a chave estiver em
+- Jooble e Adzuna: APIs oficiais e gratuitas; só rodam se a chave estiver em
   Firestore > segredos/fontes (coleção fechada para o app; só o servidor lê).
 """
-import base64
 import json
 import re
 from datetime import date, datetime, timedelta
@@ -135,32 +134,6 @@ def jooble(chave, cargo, cidade, remoto):
                       "local": _limpa(v.get("location")), "desc": _limpa(v.get("snippet")),
                       "link": v["link"], "data": _data(v.get("updated")), "smin": None, "smax": None,
                       "site": "jooble", "remoto_certo": None, "salario_txt": _limpa(v.get("salary"))})
-    return saida
-
-
-# ---------------------------------------------------------------------------
-# Careerjet (API v4 oficial; exige IP e navegador do usuário para quem a busca é feita)
-# ---------------------------------------------------------------------------
-def careerjet(chave, cargo, cidade, remoto, user_ip, user_agent):
-    params = {"locale_code": "pt_BR", "keywords": f"{cargo} remoto" if remoto else cargo, "sort": "date",
-              "page_size": 50, "fragment_size": 400, "user_ip": user_ip, "user_agent": user_agent}
-    if not remoto:
-        params["location"] = cidade_uf(cidade)[0]
-    auth = base64.b64encode(f"{chave}:".encode()).decode()
-    r = httpx.get("https://search.api.careerjet.net/v4/query", params=params, timeout=TIMEOUT,
-                  headers={"Authorization": f"Basic {auth}", "User-Agent": UA})
-    r.raise_for_status()
-    j = r.json()
-    saida = []
-    for v in j.get("jobs", []) if j.get("type") != "LOCATIONS" else []:
-        if not v.get("url"):
-            continue
-        mensal = str(v.get("salary_type") or "") == "M"
-        saida.append({"titulo": _limpa(v.get("title")), "empresa": _limpa(v.get("company")),
-                      "local": _limpa(v.get("locations")), "desc": _limpa(v.get("description")),
-                      "link": v["url"], "data": _data(v.get("date")),
-                      "smin": v.get("salary_min") if mensal else None, "smax": v.get("salary_max") if mensal else None,
-                      "site": "careerjet", "remoto_certo": None, "salario_txt": _limpa(v.get("salary"))})
     return saida
 
 

@@ -292,12 +292,8 @@ def entrar(req: https_fn.CallableRequest):
     dias = dict(conta.get("acessos_dia") or {})
     dias[hoje] = int(dias.get(hoje, 0)) + 1
     dias = dict(sorted(dias.items())[-90:])
-    # IP e navegador do último acesso: a API da Careerjet pede os dados de quem recebe as vagas
-    rq = req.raw_request
-    ip = (rq.headers.get("X-Forwarded-For", "") or rq.remote_addr or "").split(",")[0].strip()
-    ua = rq.headers.get("User-Agent", "")[:300]
     ref.update({"acessos": firestore.Increment(1), "ultimo_acesso": firestore.SERVER_TIMESTAMP,
-                "acessos_dia": dias, "uid": req.auth.uid, "cliente": {"ip": ip, "ua": ua}})
+                "acessos_dia": dias, "uid": req.auth.uid, "cliente": firestore.DELETE_FIELD})
     return {"email": email, "nome": conta.get("nome", ""), "papel": conta.get("papel", "usuario")}
 
 
@@ -362,7 +358,7 @@ def buscar(cargo, local, remoto):
     return vagas, erros
 
 
-DIAS_FONTES = 21   # Sólides, Jooble, Careerjet e Adzuna listam vagas abertas: aceita até 3 semanas
+DIAS_FONTES = 21   # Sólides, Jooble e Adzuna listam vagas abertas: aceita até 3 semanas
 
 
 def buscar_outras(db, email, cargo, local, remoto, chaves, uso, solides):
@@ -381,10 +377,6 @@ def buscar_outras(db, email, cargo, local, remoto, chaves, uso, solides):
     if chaves.get("jooble") and uso.get("jooble", 0) < 95:
         uso["jooble"] = uso.get("jooble", 0) + 1
         tentar("jooble", lambda: fontes.jooble(chaves["jooble"], cargo, local, remoto))
-    if chaves.get("careerjet"):
-        cli = (db.document(f"contas/{email}").get().to_dict() or {}).get("cliente") or {}
-        if cli.get("ip") and cli.get("ua"):
-            tentar("careerjet", lambda: fontes.careerjet(chaves["careerjet"], cargo, local, remoto, cli["ip"], cli["ua"]))
     if chaves.get("adzuna_id") and chaves.get("adzuna_key"):
         tentar("adzuna", lambda: fontes.adzuna(chaves["adzuna_id"], chaves["adzuna_key"], cargo, local, remoto, DIAS_FONTES))
     return vagas, erros
