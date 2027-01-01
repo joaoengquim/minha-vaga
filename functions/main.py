@@ -436,7 +436,9 @@ def coletar_vagas(event: scheduler_fn.ScheduledEvent) -> None:
                 continue
             site = v["site"]
             r["por_site"][site] = r["por_site"].get(site, 0) + 1
-            doc_id = hashlib.sha1(link.encode()).hexdigest()[:20]
+            # a mesma vaga aparece em vários sites (e o Jooble dá um link para cada): mesmo cargo + empresa = mesmo documento
+            chave_vaga = f"{normalizar(titulo).strip()}|{normalizar(v['empresa']).strip()}" if v["empresa"] else link
+            doc_id = hashlib.sha1(chave_vaga.encode()).hexdigest()[:20]
             lote.set(db.document(f"contas/{email}/vagas/{doc_id}"), {
                 "cargo": titulo, "empresa": v["empresa"],
                 "local": v["local"], "site": site, "data": v["data"],
