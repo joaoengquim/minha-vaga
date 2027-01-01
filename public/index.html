@@ -1006,7 +1006,7 @@ function openJob(id){
   const st = stOf(id), [lv] = level(j.nota), cv = cvList(j), ia = j.ia;
   const g = ia && ia.faltando && ia.faltando.length ? ia.faltando : gapsOf(j);
   const dicas = ia && ia.dicas && ia.dicas.length ? ia.dicas : tips(j);
-  $('dHead').innerHTML = `<button class="x" id="dClose" aria-label="Fechar">×</button><small style="color:var(--sand)">${esc(j.site)} · publicada em ${fdate(j.data)}</small>
+  $('dHead').innerHTML = `<button class="x" id="dClose" aria-label="Fechar">×</button><small style="color:var(--sand)">${esc(({indeed:'Indeed', linkedin:'LinkedIn', glassdoor:'Glassdoor', solides:'Sólides', jooble:'Jooble', careerjet:'Careerjet', adzuna:'Adzuna'})[j.site] || j.site)} · publicada em ${fdate(j.data)}</small>
     <h2 id="dTitle">${esc(j.cargo)}</h2><div class="co">${esc(j.empresa)}</div>
     <div class="tags"><span class="tag">${esc(j.mod === '?' ? j.city + ' · modalidade a confirmar' : j.mod === 'Remoto' ? 'Remoto' : j.city + ' · ' + j.mod)}</span><span class="tag">${esc(salary(j))}</span>${j.warn.map(w => `<span class="tag warn">${esc(w)}</span>`).join('')}</div>`;
   $('dBody').innerHTML = `

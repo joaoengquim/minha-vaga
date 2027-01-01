@@ -17,6 +17,8 @@ Cada pessoa tem uma conta (contas/{email}), um perfil (perfis/{email}) e as pró
 
 import base64
 import hashlib
+
+import fontes
 import html
 import io
 import json
@@ -192,12 +194,17 @@ def cidade_base(perfil) -> str:
     return re.split(r"[,/(-]", normalizar(perfil.get("cidade") or ""))[0].strip()
 
 
-def local_ok(perfil, titulo, local, descricao="", flag_remoto=None) -> tuple[bool, bool]:
-    """A vaga é na cidade do perfil ou é remota (se o perfil aceita remoto)? Devolve (aceita, remota)."""
+def local_ok(perfil, titulo, local, descricao="", flag_remoto=None, certo=None) -> tuple[bool, bool]:
+    """A vaga é na cidade do perfil ou é remota (se o perfil aceita remoto)? Devolve (aceita, remota).
+    certo: a fonte garante a modalidade (True = remota, False = não remota)."""
     cid = cidade_base(perfil)
     t, l, d = normalizar(titulo), normalizar(local), normalizar(descricao)[:1500]
     if cid and cid in l:
-        return True, False
+        return True, bool(certo)
+    if certo is True:
+        return bool(perfil.get("remoto", True)), True
+    if certo is False:
+        return False, False
     # a marca de "remota" dos sites só vale quando a vaga não aponta uma cidade (Indeed e Glassdoor marcam errado)
     generico = not l.strip() or bool(re.fullmatch(r"\s*(brasil|brazil|br|remoto|remote|anywhere)\s*", l))
     remota = (bool(flag_remoto) and generico) or bool(REMOTO_RE.search(f"{t} {l}")) or bool(
@@ -285,8 +292,12 @@ def entrar(req: https_fn.CallableRequest):
     dias = dict(conta.get("acessos_dia") or {})
     dias[hoje] = int(dias.get(hoje, 0)) + 1
     dias = dict(sorted(dias.items())[-90:])
+    # IP e navegador do último acesso: a API da Careerjet pede os dados de quem recebe as vagas
+    rq = req.raw_request
+    ip = (rq.headers.get("X-Forwarded-For", "") or rq.remote_addr or "").split(",")[0].strip()
+    ua = rq.headers.get("User-Agent", "")[:300]
     ref.update({"acessos": firestore.Increment(1), "ultimo_acesso": firestore.SERVER_TIMESTAMP,
-                "acessos_dia": dias, "uid": req.auth.uid})
+                "acessos_dia": dias, "uid": req.auth.uid, "cliente": {"ip": ip, "ua": ua}})
     return {"email": email, "nome": conta.get("nome", ""), "papel": conta.get("papel", "usuario")}
 
 
@@ -331,12 +342,52 @@ def limpar_fora_da_area(db, perfis):
 def buscar(cargo, local, remoto):
     from jobspy import scrape_jobs
 
-    return scrape_jobs(
+    df = scrape_jobs(
         site_name=["indeed", "linkedin", "glassdoor"],
         search_term=cargo, location=local, is_remote=remoto,
         results_wanted=25, hours_old=DIAS * 24, country_indeed="Brazil",
         fetch_description=True, description_format="markdown", verbose=0,
     )
+    vagas = []
+    for _, v in df.iterrows():
+        link = texto(v.get("job_url"))
+        if not link:
+            continue
+        fr = str(v.get("is_remote")).strip().lower() in ("true", "1") or "remote" in normalizar(texto(v.get("work_from_home_type")))
+        vagas.append({"titulo": texto(v.get("title")), "empresa": texto(v.get("company")), "local": texto(v.get("location")),
+                      "desc": texto(v.get("description")), "link": link, "data": texto(v.get("date_posted"))[:10],
+                      "smin": numero(v.get("min_amount")), "smax": numero(v.get("max_amount")),
+                      "site": texto(v.get("site")), "flag_remoto": fr, "remoto_certo": None})
+    erros = {s: str(m)[:120] for s, m in ((getattr(df, "attrs", {}) or {}).get("errors", {}) or {}).items()}
+    return vagas, erros
+
+
+DIAS_FONTES = 21   # Sólides, Jooble, Careerjet e Adzuna listam vagas abertas: aceita até 3 semanas
+
+
+def buscar_outras(db, email, cargo, local, remoto, chaves, uso, solides):
+    """Fontes oficiais além do JobSpy. Devolve (vagas, erros)."""
+    vagas, erros = [], {}
+
+    def tentar(nome, fn):
+        try:
+            novas = [v for v in fn() if fontes.recente(v, DIAS_FONTES)]
+            vagas.extend(novas)
+        except Exception as erro:
+            erros[nome] = str(erro)[:120]
+
+    if chaves.get("solides", True) is not False:
+        tentar("solides", lambda: solides.buscar(cargo, local, remoto))
+    if chaves.get("jooble") and uso.get("jooble", 0) < 95:
+        uso["jooble"] = uso.get("jooble", 0) + 1
+        tentar("jooble", lambda: fontes.jooble(chaves["jooble"], cargo, local, remoto))
+    if chaves.get("careerjet"):
+        cli = (db.document(f"contas/{email}").get().to_dict() or {}).get("cliente") or {}
+        if cli.get("ip") and cli.get("ua"):
+            tentar("careerjet", lambda: fontes.careerjet(chaves["careerjet"], cargo, local, remoto, cli["ip"], cli["ua"]))
+    if chaves.get("adzuna_id") and chaves.get("adzuna_key"):
+        tentar("adzuna", lambda: fontes.adzuna(chaves["adzuna_id"], chaves["adzuna_key"], cargo, local, remoto, DIAS_FONTES))
+    return vagas, erros
 
 
 @scheduler_fn.on_schedule(schedule="*/30 6-9 * * *", timezone=FUSO, region=REGIAO,
@@ -361,39 +412,43 @@ def coletar_vagas(event: scheduler_fn.ScheduledEvent) -> None:
     cursor = (cursor_ref.get().to_dict() or {}).get("proxima", 0) % len(fila)
     rodada = fila[cursor:cursor + BUSCAS_POR_RODADA]
     resumo = {}
+    chaves = db.document("segredos/fontes").get().to_dict() or {}
+    hoje = agora_br().strftime("%Y-%m-%d")
+    uso_ref = db.document("sistema/fontes_uso")
+    uso = uso_ref.get().to_dict() or {}
+    if uso.get("dia") != hoje:
+        uso = {"dia": hoje}
+    solides = fontes.Solides()
     for email, cargo, local, remoto in rodada:
         r = resumo.setdefault(email, {"vagas": 0, "por_site": {}, "erros": []})
+        todas = []
         try:
-            df = buscar(cargo, local, remoto)
+            achadas, erros = buscar(cargo, local, remoto)
+            todas += achadas
+            r["erros"] += [f"{s}: {m}" for s, m in erros.items()]
         except Exception as erro:
-            r["erros"].append(f"{cargo}: {str(erro)[:120]}")
-            continue
-        for site, msg in (getattr(df, "attrs", {}) or {}).get("errors", {}).items():
-            r["erros"].append(f"{site}: {str(msg)[:120]}")
+            r["erros"].append(f"jobspy {cargo}: {str(erro)[:120]}")
+        achadas, erros = buscar_outras(db, email, cargo, local, remoto, chaves, uso, solides)
+        todas += achadas
+        r["erros"] += [f"{s}: {m}" for s, m in erros.items()]
         lote = db.batch()
-        for _, v in df.iterrows():
-            link = texto(v.get("job_url"))
-            if not link:
-                continue
-            titulo, descricao = texto(v.get("title")), texto(v.get("description"))
-            fr = str(v.get("is_remote")).strip().lower() in ("true", "1")
-            if "remote" in normalizar(texto(v.get("work_from_home_type"))):
-                fr = True
-            aceita, eh_remota = local_ok(perfis[email], titulo, texto(v.get("location")), descricao, fr)
+        for v in todas:
+            link = v["link"]
+            titulo, descricao = v["titulo"], v["desc"]
+            aceita, eh_remota = local_ok(perfis[email], titulo, v["local"], descricao, v.get("flag_remoto"), v.get("remoto_certo"))
             if not aceita:
                 r["fora_da_area"] = r.get("fora_da_area", 0) + 1
                 continue
             nota, palavras = avaliar(perfis[email], titulo, descricao)
             if nota < NOTA_MINIMA:
                 continue
-            site = texto(v.get("site"))
+            site = v["site"]
             r["por_site"][site] = r["por_site"].get(site, 0) + 1
             doc_id = hashlib.sha1(link.encode()).hexdigest()[:20]
             lote.set(db.document(f"contas/{email}/vagas/{doc_id}"), {
-                "cargo": titulo, "empresa": texto(v.get("company")),
-                "local": texto(v.get("location")), "site": site,
-                "data": texto(v.get("date_posted"))[:10],
-                "smin": numero(v.get("min_amount")), "smax": numero(v.get("max_amount")),
+                "cargo": titulo, "empresa": v["empresa"],
+                "local": v["local"], "site": site, "data": v["data"],
+                "smin": numero(v.get("smin")), "smax": numero(v.get("smax")),
                 "link": link, "cv": palavras, "nota": nota, "remota": eh_remota,
                 "desc": re.sub(r"[*#\\]+", "", descricao)[:4000],
                 "busca": f"{cargo} ({'remoto' if remoto else local})",
@@ -403,6 +458,7 @@ def coletar_vagas(event: scheduler_fn.ScheduledEvent) -> None:
         lote.commit()
         time.sleep(10)
 
+    uso_ref.set(uso)
     cursor_ref.set({"proxima": cursor + len(rodada), "ultima": firestore.SERVER_TIMESTAMP}, merge=True)
     for email, r in resumo.items():
         db.document(f"contas/{email}").set({"coleta": {**r, "em": firestore.SERVER_TIMESTAMP}}, merge=True)

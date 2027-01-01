@@ -43,6 +43,7 @@ service cloud.firestore {
     }
 
     // Coleções de antes do controle de usuários (migradas): ninguém acessa pelo app
+    match /segredos/{id} { allow read, write: if false; }  // chaves das fontes de vagas: só o servidor lê
     match /vagas/{id} { allow read, write: if false; }
     match /config/{id} { allow read, write: if false; }
     match /usuarios/{id=**} { allow read, write: if false; }
