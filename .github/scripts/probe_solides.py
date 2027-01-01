@@ -16,6 +16,8 @@ with httpx.Client() as c:
     c.post(URL, headers={**H, "Mcp-Session-Id": sid or ""}, json={"jsonrpc": "2.0", "method": "notifications/initialized"})
     r, j = rpc(c, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, sid)
     for t in (j or {}).get("result", {}).get("tools", []):
-        print("TOOL", t["name"], json.dumps(t.get("inputSchema"), ensure_ascii=False)[:1200])
-    r, j = rpc(c, {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "buscar_vagas", "arguments": {"cargo": "assistente administrativo", "local": "Montes Claros - MG"}}}, sid)
-    print("CALL", r.status_code, json.dumps(j, ensure_ascii=False)[:3500])
+        print("TOOL", t["name"], list((t.get("inputSchema") or {}).get("properties", {}).keys()))
+    r, j = rpc(c, {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "buscar_vagas", "arguments": {"title": "assistente administrativo", "locations": ["Montes Claros - MG"]}}}, sid)
+    print("CALL", r.status_code, json.dumps(j, ensure_ascii=False)[:1500])
+    r, j = rpc(c, {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "buscar_vagas", "arguments": {"title": "analista financeiro", "jobsType": ["remoto"]}}}, sid)
+    t = json.loads(j["result"]["content"][0]["text"]); print("REMOTO total", t.get("total_vagas"), [ (v["titulo"], v["local"], v.get("modalidade")) for v in t["vagas"][:5]])
