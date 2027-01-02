@@ -441,7 +441,7 @@ def coletar_vagas(event: scheduler_fn.ScheduledEvent) -> None:
             doc_id = hashlib.sha1(chave_vaga.encode()).hexdigest()[:20]
             lote.set(db.document(f"contas/{email}/vagas/{doc_id}"), {
                 "cargo": titulo, "empresa": v["empresa"],
-                "local": v["local"], "site": site, "data": v["data"],
+                "local": v["local"], "site": site, "data": v["data"], "origem": v.get("origem", ""),
                 "smin": numero(v.get("smin")), "smax": numero(v.get("smax")),
                 "link": link, "cv": palavras, "nota": nota, "remota": eh_remota,
                 "desc": re.sub(r"[*#\\]+", "", descricao)[:4000],

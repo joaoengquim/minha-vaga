@@ -1006,7 +1006,7 @@ function openJob(id){
   const st = stOf(id), [lv] = level(j.nota), cv = cvList(j), ia = j.ia;
   const g = ia && ia.faltando && ia.faltando.length ? ia.faltando : gapsOf(j);
   const dicas = ia && ia.dicas && ia.dicas.length ? ia.dicas : tips(j);
-  $('dHead').innerHTML = `<button class="x" id="dClose" aria-label="Fechar">×</button><small style="color:var(--sand)">${esc(({indeed:'Indeed', linkedin:'LinkedIn', glassdoor:'Glassdoor', solides:'Sólides', jooble:'Jooble', adzuna:'Adzuna'})[j.site] || j.site)} · publicada em ${fdate(j.data)}</small>
+  $('dHead').innerHTML = `<button class="x" id="dClose" aria-label="Fechar">×</button><small style="color:var(--sand)">${esc(({indeed:'Indeed', linkedin:'LinkedIn', glassdoor:'Glassdoor', solides:'Sólides', jooble:'Jooble', adzuna:'Adzuna'})[j.site] || j.site)}${j.origem ? ' · via ' + esc(j.origem) : ''} · publicada em ${fdate(j.data)}</small>
     <h2 id="dTitle">${esc(j.cargo)}</h2><div class="co">${esc(j.empresa)}</div>
     <div class="tags"><span class="tag">${esc(j.mod === '?' ? j.city + ' · modalidade a confirmar' : j.mod === 'Remoto' ? 'Remoto' : j.city + ' · ' + j.mod)}</span><span class="tag">${esc(salary(j))}</span>${j.warn.map(w => `<span class="tag warn">${esc(w)}</span>`).join('')}</div>`;
   $('dBody').innerHTML = `
@@ -1022,7 +1022,7 @@ function openJob(id){
     ${st === 'cand' && S.dt && S.dt[id] ? `<p class="small">Candidatou-se em ${fdate(S.dt[id])} (há ${diasDesde(S.dt[id])} dias).</p>` : ''}
     <div class="sec"><h3>Etapa</h3><div class="status">${ST_ALL.map(([k,l]) => `<button data-st="${k}" aria-pressed="${st === k}">${l}</button>`).join('')}</div></div>
     <div class="sec"><h3><label for="note">Anotações</label></h3><textarea id="note" placeholder="Ex.: mandei currículo em 30/12, falar com Ana do RH">${esc(S.notes[id] || '')}</textarea></div>
-    <div class="sec da"><a class="btn dark" href="${esc(j.link)}" target="_blank" rel="noopener">Abrir anúncio em nova janela</a><button class="btn ghost" id="dCopy">Copiar link</button></div>
+    <div class="sec da"><a class="btn dark" href="${esc(j.link)}" target="_blank" rel="noopener">Abrir anúncio em nova janela</a><a class="btn ghost" href="https://www.google.com/search?q=${encodeURIComponent(['"' + j.cargo + '"', j.empresa, (j.city || '').split(',')[0], 'vaga'].filter(Boolean).join(' '))}" target="_blank" rel="noopener">Não abriu? Procurar no Google</a><button class="btn ghost" id="dCopy">Copiar link</button></div>
     <div class="sec"><h3>Trecho do anúncio</h3><div class="desc">${esc(j.desc)}</div></div>`;
   $('drawer').classList.add('on'); $('scrim').classList.add('on'); $('drawer').setAttribute('aria-hidden','false');
   setTimeout(() => $('dClose')?.focus(), 50);

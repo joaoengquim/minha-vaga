@@ -133,7 +133,8 @@ def jooble(chave, cargo, cidade, remoto):
         saida.append({"titulo": _limpa(v.get("title")), "empresa": _limpa(v.get("company")),
                       "local": _limpa(v.get("location")), "desc": _limpa(v.get("snippet")),
                       "link": v["link"], "data": _data(v.get("updated")), "smin": None, "smax": None,
-                      "site": "jooble", "remoto_certo": None, "salario_txt": _limpa(v.get("salary"))})
+                      "site": "jooble", "remoto_certo": None, "salario_txt": _limpa(v.get("salary")),
+                      "origem": _limpa(v.get("source"))})
     return saida
 
 
