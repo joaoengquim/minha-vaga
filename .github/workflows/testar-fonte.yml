@@ -1,4 +1,4 @@
-name: Testar fonte Sólides
+name: Testar fontes
 on: workflow_dispatch
 jobs:
   t:
@@ -7,4 +7,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install -q httpx && python .github/scripts/probe_solides.py
+      - run: pip install -q httpx firebase-admin firebase-functions google-cloud-firestore
+      - name: Credenciais
+        run: echo '${{ secrets.FIREBASE_SERVICE_ACCOUNT }}' > "$RUNNER_TEMP/sa.json"
+      - env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
+          GOOGLE_CLOUD_PROJECT: minha-vaga-77daa
+        run: python .github/scripts/links_jooble.py
